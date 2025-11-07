@@ -1,11 +1,11 @@
 import json
+
 import requests
-import tqdm
-import time
+
 
 class GenerateClient:
     """通用生成任务客户端，支持 t2v 和 i2v 请求"""
-
+    
     def __init__(self, host: str = "127.0.0.1", port: int = 8000):
         """
         初始化客户端
@@ -14,7 +14,7 @@ class GenerateClient:
         """
         self.base_url = f"http://{host}:{port}"
         self.headers = {"Content-Type": "application/json"}
-
+    
     def _post(self, endpoint: str, payload: dict) -> dict:
         """内部方法：发送POST请求"""
         url = f"{self.base_url}{endpoint}"
@@ -25,7 +25,7 @@ class GenerateClient:
         except requests.exceptions.RequestException as e:
             print(f"[Error] POST {url} failed:", e)
             return {"error": str(e)}
-
+    
     def generate(self, service_type: str, prompt: str, image_url: str = None) -> dict:
         """
         通用生成接口
@@ -36,13 +36,13 @@ class GenerateClient:
         payload = {"service_type": service_type, "prompt": prompt}
         if image_url:
             payload["image_url"] = image_url
-
+        
         return self._post("/generate", payload)
-
+    
     def generate_t2v(self, prompt: str) -> dict:
         """文本转视频 (t2v)"""
         return self.generate("t2v", prompt)
-
+    
     def generate_i2v(self, prompt: str, image_url: str) -> dict:
         """图像转视频 (i2v)"""
         return self.generate("i2v", prompt, image_url)
@@ -67,7 +67,7 @@ def simulate_request(task: str, prompt_list: list, image_list: list | None):
 
 if __name__ == "__main__":
     client = GenerateClient("127.0.0.1", 8000)
-
+    
     t2v_prompt_list = [
         'A serene landscape featuring a large, lush tree with drooping branches, situated on a small island in a calm lake. The scene is illuminated by soft sunlight, with fluffy clouds in a bright blue sky and green foliage surrounding the water. make a video.',
         'A cheerful corgi wearing sunglasses lounges on a bright orange flotation device, floating in a sparkling blue ocean. The corgi gently bobs up and down with the movement of the waves under a sunny sky with fluffy white clouds. make a video.',
@@ -75,7 +75,7 @@ if __name__ == "__main__":
         'A ballerina in a flowing silver dress dancing on a deserted urban rooftop at night, city skyline twinkling behind, spotlight on her, camera crane shot rising, ultra detailed, cinematic. make a video.',
         'A cozy coffee cup on a cafe table by the window, with the view of the street outside — camera zooms out from the coffee cup, capturing the cozy interior and view of the street outside. make a video.',
     ]
-
+    
     i2v_prompt_list = [
         '''
         A dynamic, cinematic action shot, captured from a low frontal angle, depicting a central subject riding on the back of a powerfully sprinting tiger at full speed through a dense, mist-shrouded forest. The tiger is in a powerful mid-gallop, muscles straining, with its front paws thrust dramatically toward the lens, creating a intense sense of speed and perspective. The subject leans forward dynamically, gripping the tiger's fur, with hair swept back sharply by the wind.
@@ -178,7 +178,16 @@ if __name__ == "__main__":
         - Transformation maintains sharpness or key identity traits, whether human or animal, while showing the full werewolf form.
         '''
     ]
-
+    
+    # 增加运动性
+    
+    t2v_prompt_list[:] = [
+        x + "To comply with the laws of motion and physics, do not replay in slow motion unless required"
+        for x in t2v_prompt_list]
+    i2v_prompt_list[:] = [
+        x + "To comply with the laws of motion and physics, do not replay in slow motion unless required"
+        for x in i2v_prompt_list]
+    
     i2v_image_list = [
         'https://cdn.dwj601.cn/temp/图片_002_01.png',
         'https://cdn.dwj601.cn/temp/图片_003_01.png',
@@ -187,8 +196,8 @@ if __name__ == "__main__":
         'https://cdn.dwj601.cn/temp/图片_006_01.png',
         'https://cdn.dwj601.cn/temp/图片_007_01.png',
     ]
-
+    
     assert len(i2v_prompt_list) == len(i2v_image_list)
-
+    
     simulate_request(task="t2v", prompt_list=t2v_prompt_list, image_list=None)
-    simulate_request(task="i2v", prompt_list=i2v_prompt_list, image_list=i2v_image_list)
+    # simulate_request(task="i2v", prompt_list=i2v_prompt_list, image_list=i2v_image_list)
