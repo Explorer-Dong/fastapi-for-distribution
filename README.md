@@ -1,3 +1,3 @@
-# Wan2.2-Lightning-Server
+# Wan2.2 T2V & I2V 模型推理服务
 
-[Wan2.2-Lightning](https://github.com/ModelTC/Wan2.2-Lightning) 服务端代码。
+TODO
