@@ -11,7 +11,7 @@ authors = [
 ]
 license = { file = "LICENSE.txt" }
 readme = "README.md"
-requires-python = ">=3.10,<4.0"
+requires-python = ">=3.13,<4"
 dependencies = [
     "torch>=2.4.0,<2.9",
     "torchvision>=0.19.0",
@@ -28,7 +28,9 @@ dependencies = [
     "imageio-ffmpeg",
     "numpy>=1.23.5,<2",
     "ninja>=1.13.0",
-    "flash-attn",
+    "flash-attn==2.8.3",
+    "fastapi>=0.121.1",
+    "uvicorn>=0.38.0",
 ]
 
 [project.optional-dependencies]
@@ -40,6 +42,10 @@ dev = [
     "mypy",
     "huggingface-hub[cli]"
 ]
+
+[[tool.uv.index]]
+url="https://pypi.tuna.tsinghua.edu.cn/simple"
+default=true
 
 [project.urls]
 homepage = "https://wanxai.com"
@@ -63,11 +69,4 @@ profile = "black"
 
 [tool.mypy]
 strict = true
-
-[[tool.uv.index]]
-url="https://pypi.tuna.tsinghua.edu.cn/simple"
-default=true
-
-[tool.uv.extra-build-dependencies]
-flash-attn = ["torch"]
 
