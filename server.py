@@ -248,6 +248,7 @@ class TaskManager:
         self.save_dir = Path(save_dir)
         self.save_dir.mkdir(parents=True, exist_ok=True)
         self._lock = asyncio.Lock()  # 异步锁
+        self.free: bool = True  # 是否空闲
     
     def _get_metadata_filepath(self, task_id: str) -> Path:
         """返回 metadata 文件路径"""
@@ -304,6 +305,21 @@ class TaskManager:
             return None
         
         return await asyncio.to_thread(self._read_metadata, metadata_filepath)
+    
+    async def can_accept_task(self) -> bool:
+        """检查是否可以接受新任务"""
+        async with self._lock:
+            return self.free
+    
+    async def change_status(self) -> None:
+        """改变活跃状态"""
+        async with self._lock:
+            self.free ^= True
+    
+    async def get_status(self) -> dict:
+        """获取活跃状态"""
+        async with self._lock:
+            return {"程序状态": f"free = {self.free}"}
 
 
 def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_size: int) -> FastAPI:
@@ -359,11 +375,22 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
             if req.service_type == "i2v" and not req.image_url:
                 raise HTTPException(status_code=400, detail="i2v 必须提供 image_url")
             
+            # 检查是否可以接受新任务
+            if not await task_manager.can_accept_task():
+                queue_status = await task_manager.get_status()
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"队列已满，请稍后再试。当前状态: {queue_status}"
+                )
+            
             # 创建任务
             timestamp = time.strftime("%Y%m%d-%H%M%S")
             task_id = f"{req.service_type}_{timestamp}_{uuid.uuid4().hex[:8]}"
             await task_manager.create_task(task_id, req.service_type, req.prompt, req.image_url)
             logging.info(f"创建任务: {task_id}, 类型: {req.service_type}")
+            
+            # 切换为繁忙
+            await task_manager.change_status()
             
             # 异步执行
             asyncio.create_task(execute_generation(
@@ -498,6 +525,9 @@ async def execute_generation(task_id: str, service_type: str, prompt: str, image
         finished_at=datetime.now().isoformat()
     )
     logging.info(f"任务 [{task_id}] 完成，耗时: [{generation_time:.2f}] 秒")
+    
+    # 切换为空闲
+    await task_manager.change_status()
 
 
 # ==============================

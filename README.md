@@ -101,7 +101,6 @@ curl -X GET "http://127.0.0.1:8000/query/<task_id>" | jq
 
 ## TODO
 
-- [ ] bug：多请求及时拒绝
-- [ ] enhancement：支持 openai 库的请求响应格式
 - [ ] enhancement：支持与 s3 进行数据交互
+- [ ] enhancement：支持 openai 库的请求响应格式
 - [ ] normalization：统一路由、请求和响应参数
