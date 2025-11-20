@@ -43,18 +43,6 @@ dev = [
     "huggingface-hub[cli]"
 ]
 
-[[tool.uv.index]]
-url="https://pypi.tuna.tsinghua.edu.cn/simple"
-default=true
-
-[project.urls]
-homepage = "https://wanxai.com"
-documentation = "https://github.com/Wan-Video/Wan2.2"
-repository = "https://github.com/Wan-Video/Wan2.2"
-huggingface = "https://huggingface.co/Wan-AI/"
-modelscope = "https://modelscope.cn/organization/Wan-AI"
-discord = "https://discord.gg/p5XbdQV7"
-
 [tool.setuptools]
 packages = ["wan"]
 
@@ -69,4 +57,7 @@ profile = "black"
 
 [tool.mypy]
 strict = true
+
+[tool.uv.extra-build-dependencies]
+flash-attn = ["torch"]
 
