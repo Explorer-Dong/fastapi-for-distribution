@@ -547,7 +547,7 @@ def main():
             init_method="env://",
             rank=rank,
             world_size=world_size,
-            device_id=local_rank
+            device_id=torch.device(f"cuda:{local_rank}")
         )
         torch.cuda.set_device(local_rank)
     
