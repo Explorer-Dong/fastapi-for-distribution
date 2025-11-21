@@ -1,8 +1,17 @@
-# Wan2.2 T2V & I2V 模型推理服务
+# Wan2.2 T2V & I2V 推理服务
 
 ## 运行配置
 
-配置代码：
+### 模型挂载
+
+实例化 POD 时进行配置：
+
+```bash
+# 请将模型数据卷 big-models 挂载到以下路径：
+/data/models
+```
+
+### 拉取代码
 
 ```bash
 # 克隆仓库
@@ -12,7 +21,16 @@ git clone git@e.coding.net:kiwi-remote/build-own-llm/text-or-image-to-video-mode
 cd text-or-image-to-video-model
 ```
 
-配置环境：
+### 配置环境
+
+【推荐】基于系统的软件镜像，以 `megatron	0.13.0rc4` 镜像为例：
+
+```bash
+# 该镜像需要额外安装以下包
+pip install -r req_megatron-0.13.0rc4 --break-system-packages
+```
+
+【不推荐】基于 uv 管理虚拟环境（需要编译一小时，但更轻量）：
 
 ```bash
 # 安装依赖
@@ -22,24 +40,12 @@ uv sync
 source .venv/bin/activate
 ```
 
-配置模型：
+### 启动服务
 
 ```bash
-# 设置软链接
-ln -s /home/zetyun/Wan2.2-Lightning-Server/Wan2.2-T2V-A14B ./Wan2.2-T2V-A14B 
-ln -s /home/zetyun/Wan2.2-Lightning-Server/Wan2.2-I2V-A14B ./Wan2.2-I2V-A14B
-ln -s /home/zetyun/Wan2.2-Lightning-Server/Wan2.2-Lightning ./Wan2.2-Lightning
-```
-
-## 启动服务
-
-```bash
-# 指定 GPU，最好 8 张
-CUDA_VISIBLE_DEVICES=4,5,6,7 \
-    # 指定每一个进程的线程数，至少 4 个
-    OMP_NUM_THREADS=8 \
-    # 分布式启动，nproc_per_node 大小需要和 GPU 数量保持一致
-    torchrun --nproc_per_node 4 server.py
+# 第一个 8 表示一个进程的线程数，至少为 8
+# 第二个 4 表示当前使用的显卡数量，填 4 或 8
+OMP_NUM_THREADS=8 torchrun --nproc_per_node 4 server.py
 ```
 
 ## 接口规范
@@ -62,7 +68,7 @@ curl -X GET "http://127.0.0.1:8000/health" | jq
 |    `prompt`    | String |  是  | 生成提示词，描述期望生成的视频内容                           |
 |  `image_url`   | String |  否  | 图片 URL，当 `service_type` 为 `i2v` 时必填                  |
 
-T2V 请求示例：：
+T2V 请求示例：
 
 ```bash
 curl -X POST "http://127.0.0.1:8000/generate" \
@@ -73,7 +79,7 @@ curl -X POST "http://127.0.0.1:8000/generate" \
   }' | jq
 ```
 
-I2V 请求示例：：
+I2V 请求示例：
 
 ```bash
 curl -X POST "http://127.0.0.1:8000/generate" \
@@ -81,7 +87,7 @@ curl -X POST "http://127.0.0.1:8000/generate" \
   -d '{
     "service_type": "i2v",
     "prompt": "图片中的人物开始微笑并挥手",
-    "image_url": "https://cdn.dwj601.cn/images/beauty.jpg"
+    "image_url": "https://s2.loli.net/2025/11/21/PS47X3gDIjZtBia.jpg"
   }' | jq
 ```
 

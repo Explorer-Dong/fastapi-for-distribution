@@ -1,0 +1,9 @@
+accelerate
+imageio
+imageio[ffmpeg]
+transformers
+ftfy
+diffusers
+easydict
+fastapi
+uvicorn

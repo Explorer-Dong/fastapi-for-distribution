@@ -72,12 +72,10 @@ class InternalResponseData(ResponseData):
 def parse_args() -> argparse.Namespace:
     """解析参数"""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--t2v_ckpt_dir", type=str, default="./Wan2.2-T2V-A14B")
-    parser.add_argument("--t2v_lora_dir", type=str,
-                        default="./Wan2.2-Lightning/Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V2.0")
-    parser.add_argument("--i2v_ckpt_dir", type=str, default="./Wan2.2-I2V-A14B")
-    parser.add_argument("--i2v_lora_dir", type=str,
-                        default="./Wan2.2-Lightning/Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1")
+    parser.add_argument("--t2v_ckpt_dir", type=str, default="/data/models/text-or-image-to-video-models/Wan2.2-T2V-A14B")
+    parser.add_argument("--t2v_lora_dir", type=str, default="/data/models/text-or-image-to-video-models/Wan2.2-Lightning/Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V2.0")
+    parser.add_argument("--i2v_ckpt_dir", type=str, default="/data/models/text-or-image-to-video-models/Wan2.2-I2V-A14B")
+    parser.add_argument("--i2v_lora_dir", type=str, default="/data/models/text-or-image-to-video-models/Wan2.2-Lightning/Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1")
     parser.add_argument("--save_dir", type=str, default="test")
     parser.add_argument("--ulysses_size", type=int, default=8)
     parser.add_argument("--t5_fsdp", action="store_true", default=True)
