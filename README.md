@@ -27,7 +27,7 @@ cd text-or-image-to-video-model
 
 ```bash
 # 该镜像需要额外安装以下包
-pip install -r req_megatron-0.13.0rc4 --break-system-packages
+pip install -r req_megatron-0.13.0rc4.txt --break-system-packages
 ```
 
 【不推荐】基于 uv 管理虚拟环境（需要编译一小时，但更轻量）：
