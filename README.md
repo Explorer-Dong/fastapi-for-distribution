@@ -96,4 +96,3 @@ curl -X GET "http://127.0.0.1:8000/health" | jq
 ## TODO
 
 - [ ] 兼容 [OpenAI](https://platform.openai.com/docs/guides/video-generation) 库的请求响应格式。
-- [ ] 支持与 s3 进行数据交互。

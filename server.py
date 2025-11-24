@@ -23,9 +23,11 @@ from pydantic import BaseModel
 import wan
 from wan.configs import MAX_AREA_CONFIGS, SIZE_CONFIGS, WAN_CONFIGS
 from wan.utils.utils import save_video
+from utils.gcp_upload import GcpUpload
 
 warnings.filterwarnings("ignore")
 
+uploader = GcpUpload()
 
 # ==============================
 # 数据模型
@@ -44,7 +46,7 @@ class ResponseData(BaseModel):
     status_code: Optional[int] = None  # 任务响应码：
     status_msg: Optional[str] = None  # 任务执行后的详细描述
     generation_time: Optional[float] = None  # 任务执行成功后响应视频生成总时间
-    video_url: Optional[str] = None  # 视频存储路径（先保存在本地，后续会使用云存储 TODO）
+    video_url: Optional[str] = None  # 视频存储 URL
     created_at: Optional[str] = None  # 任务创建时刻
     started_at: Optional[str] = None  # 任务开始时间
     failed_at: Optional[str] = None  # 任务失败时间
@@ -52,8 +54,7 @@ class ResponseData(BaseModel):
 
 
 class MetaData(RequestData, ResponseData):
-    """数据模型 - 全部字段用于持久化"""
-    pass
+    """数据模型 - 保留全部字段用于持久化"""
 
 
 class InternalRequestData(RequestData):
@@ -154,13 +155,13 @@ def build_pipelines(args: argparse.Namespace, rank: int, local_rank: int) -> Tup
     }
     
     logging.info("Init T2V Pipeline...")
-    t2v_pipe = wan.WanT2V(
-        config=WAN_CONFIGS["t2v-A14B"],
-        checkpoint_dir=args.t2v_ckpt_dir,
-        lora_dir=args.t2v_lora_dir,
-        **common_kwargs
-    )
-    # t2v_pipe = None
+    # t2v_pipe = wan.WanT2V(
+    #     config=WAN_CONFIGS["t2v-A14B"],
+    #     checkpoint_dir=args.t2v_ckpt_dir,
+    #     lora_dir=args.t2v_lora_dir,
+    #     **common_kwargs
+    # )
+    t2v_pipe = None
     
     logging.info("Init I2V Pipeline...")
     i2v_pipe = wan.WanI2V(
@@ -452,7 +453,8 @@ def execute_generation_internal(generator: VideoGenerator, args: argparse.Namesp
         video_url = None
         if generator.rank == 0:
             cfg = WAN_CONFIGS[f"{service_type}-A14B"]
-            video_url = save_video_file(video, save_root, cfg.sample_fps)
+            video_path = save_video_file(video, save_root, cfg.sample_fps)
+            video_url = uploader.upload_file(local_file_path=video_path, s3_file_key=f"{uuid.uuid4().hex[:8]}.mp4")
         del video
         
         # 清空缓存
