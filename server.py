@@ -103,9 +103,9 @@ def init_logging(rank: int) -> None:
 
 def get_dist_env() -> Tuple[int, int, int]:
     """获取分布式环境"""
-    return (int(os.getenv("RANK", 0)),
-            int(os.getenv("WORLD_SIZE", 1)),
-            int(os.getenv("LOCAL_RANK", 0)))
+    return (int(os.getenv("RANK")),
+            int(os.getenv("WORLD_SIZE")),
+            int(os.getenv("LOCAL_RANK")))
 
 
 def download_image(url: str, save_path: str) -> Image.Image:
@@ -155,13 +155,13 @@ def build_pipelines(args: argparse.Namespace, rank: int, local_rank: int) -> Tup
     }
     
     logging.info("Init T2V Pipeline...")
-    # t2v_pipe = wan.WanT2V(
-    #     config=WAN_CONFIGS["t2v-A14B"],
-    #     checkpoint_dir=args.t2v_ckpt_dir,
-    #     lora_dir=args.t2v_lora_dir,
-    #     **common_kwargs
-    # )
-    t2v_pipe = None
+    t2v_pipe = wan.WanT2V(
+        config=WAN_CONFIGS["t2v-A14B"],
+        checkpoint_dir=args.t2v_ckpt_dir,
+        lora_dir=args.t2v_lora_dir,
+        **common_kwargs
+    )
+    # t2v_pipe = None
     
     logging.info("Init I2V Pipeline...")
     i2v_pipe = wan.WanI2V(
@@ -186,17 +186,17 @@ class VideoGenerator:
     
     def generate(self, service_type: str, prompt: str, save_root: str,
                  image_url: Optional[str] = None) -> torch.Tensor:
-        """统一生成接口（同步阻塞函数）"""
+        """统一生成接口"""
         torch.manual_seed(self.args.base_seed)
         
         if service_type == "t2v":
-            return self._generate_t2v(prompt, save_root)
+            return self._generate_t2v(prompt)
         elif service_type == "i2v":
             return self._generate_i2v(prompt, image_url, save_root)
         else:
             raise ValueError(f"不支持的服务类型: {service_type}")
     
-    def _generate_t2v(self, prompt: str, save_root: str) -> torch.Tensor:
+    def _generate_t2v(self, prompt: str) -> torch.Tensor:
         """T2V 生成"""
         cfg = WAN_CONFIGS["t2v-A14B"]
         logging.info(f"[RANK {self.rank}] T2V生成: {prompt}")
@@ -314,11 +314,6 @@ class TaskManager:
         """改变活跃状态"""
         async with self._lock:
             self.free ^= True
-    
-    async def get_status(self) -> dict:
-        """获取活跃状态"""
-        async with self._lock:
-            return {"程序状态": f"free = {self.free}"}
 
 
 def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_size: int) -> FastAPI:
@@ -376,10 +371,9 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
             
             # 检查是否可以接受新任务
             if not await task_manager.can_accept_task():
-                queue_status = await task_manager.get_status()
                 raise HTTPException(
                     status_code=429,
-                    detail=f"队列已满，请稍后再试。当前状态: {queue_status}"
+                    detail="队列已满，请稍后再试。"
                 )
             
             # 创建任务
@@ -438,7 +432,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
 
 def execute_generation_internal(generator: VideoGenerator, args: argparse.Namespace,
                                 task_id: str, service_type: str, prompt: str, image_url: Optional[str]):
-    """执行内部生成任务（同步函数）"""
+    """执行内部生成任务"""
     save_root = str(Path(args.save_dir) / Path(task_id))
     try:
         # 生成视频
