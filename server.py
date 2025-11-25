@@ -17,7 +17,7 @@ import torch
 import torch.distributed as dist
 import uvicorn
 from PIL import Image
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Header, Depends, Request, status
 from pydantic import BaseModel
 
 import wan
@@ -28,6 +28,20 @@ from utils.gcp_upload import GcpUpload
 warnings.filterwarnings("ignore")
 
 uploader = GcpUpload()
+
+# ==============================
+# API Key 鉴权配置
+# ==============================
+API_KEY = os.getenv("API_KEY")
+def verify_bearer_token(authorization: str = Header(None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing Authorization header")
+
+    token = authorization.split("Bearer ")[1]
+    if token != API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid Token")
+
+    return True
 
 # ==============================
 # 数据模型
@@ -161,7 +175,6 @@ def build_pipelines(args: argparse.Namespace, rank: int, local_rank: int) -> Tup
         lora_dir=args.t2v_lora_dir,
         **common_kwargs
     )
-    # t2v_pipe = None
     
     logging.info("Init I2V Pipeline...")
     i2v_pipe = wan.WanI2V(
@@ -170,7 +183,6 @@ def build_pipelines(args: argparse.Namespace, rank: int, local_rank: int) -> Tup
         lora_dir=args.i2v_lora_dir,
         **common_kwargs
     )
-    # i2v_pipe = None
     
     return t2v_pipe, i2v_pipe
 
@@ -329,6 +341,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
     async def internal_generate(req: Request):
         """内部生成接口（在独立线程中执行）"""
         data = await req.json()
+        
         task_id = data.get("task_id")
         service_type = data.get("service_type", "t2v")
         prompt = data.get("prompt")
@@ -360,7 +373,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
     # 主进程接口
     if rank == 0:
         @app.post("/generate", response_model=ResponseData)
-        async def generate(req: RequestData):
+        async def generate(req: RequestData, api_key: bool = Depends(verify_bearer_token)):
             """生成视频"""
             # 验证参数
             if req.service_type not in ["t2v", "i2v"]:
@@ -394,7 +407,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
             return ResponseData(task_id=task_id, status="pending", status_msg="任务处理中")
         
         @app.get("/query/{task_id}", response_model=ResponseData)
-        async def query(task_id: str):
+        async def query(task_id: str, api_key: bool = Depends(verify_bearer_token)):
             """查询任务"""
             task_info: Optional[MetaData] = await task_manager.get_metadata(task_id)
             
@@ -533,6 +546,14 @@ def main():
     rank, world_size, local_rank = get_dist_env()
     
     init_logging(rank)
+    
+    # 检查 API Key 配置（仅主进程检查）
+    if rank == 0:
+        if not os.getenv("API_KEY"):
+            logging.warning("警告: 未设置 API_KEY 环境变量，服务将无法正常使用！")
+            logging.warning("请设置环境变量: export API_KEY='your-secret-key'")
+        else:
+            logging.info("已加载 API Key 配置")
     
     # 初始化分布式
     if world_size > 1:

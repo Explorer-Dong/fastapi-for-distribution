@@ -48,6 +48,12 @@ OMP_NUM_THREADS=8 torchrun --nproc_per_node 8 server.py
 
 ## 接口说明
 
+生成视频和状态查询需要鉴权，将 `API_KEY` 加载到环境变量：
+
+```bash
+export API_KEY=wan-api-key  # 具体的值后期可以修改
+```
+
 ### 接口 1：生成视频
 
 T2V 请求示例：
@@ -55,6 +61,7 @@ T2V 请求示例：
 ```bash
 curl -X POST "http://127.0.0.1:8000/generate" \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $API_KEY" \
   -d '{
     "service_type": "t2v",
     "prompt": "a cute dog is running"
@@ -65,6 +72,7 @@ I2V 请求示例：
 
 ```bash
 curl -X POST "http://127.0.0.1:8000/generate" \
+  -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "service_type": "i2v",
@@ -78,21 +86,14 @@ curl -X POST "http://127.0.0.1:8000/generate" \
 响应对应任务的状态：
 
 ```bash
-curl -X GET "http://127.0.0.1:8000/query/<task_id>" | jq
+curl -X GET "http://127.0.0.1:8000/query/<task_id>" \
+  -H "Authorization: Bearer $API_KEY" | jq
 ```
 
-### 接口 3：传递数据
-
-OpenAI 仅支持响应视频流，考虑到后续会和数据库交互（响应 URL），这一块待定。
-
-### 接口 4：健康检查
+### 接口 3：健康检查
 
 服务探活：
 
 ```bash
 curl -X GET "http://127.0.0.1:8000/health" | jq
 ```
-
-## TODO
-
-- [ ] 兼容 [OpenAI](https://platform.openai.com/docs/guides/video-generation) 库的请求响应格式。
