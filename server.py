@@ -418,17 +418,16 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
             response = ResponseData.model_validate(task_info.model_dump())
             
             if task_info.status == "pending":
-                response.status_code = 520  # TODO
+                response.status_code = 202  # Accepted - 请求已接受但尚未处理
                 response.status_msg = "等待处理中..."
             elif task_info.status == "running":
-                response.status_code = 520  # TODO
+                response.status_code = 202  # Accepted - 正在处理中
                 response.status_msg = "正在生成中..."
             elif task_info.status == "failed":
-                response.status_code = 520  # TODO
-                response.status_msg = "生成失败"
+                response.status_code = 500  # Internal Server Error - 处理失败
                 response.status_msg = task_info.status_msg
             elif task_info.status == "success":
-                response.status_code = 520  # TODO
+                response.status_code = 200  # OK - 成功完成
                 response.status_msg = "生成成功"
                 response.video_url = task_info.video_url
                 response.generation_time = task_info.generation_time
