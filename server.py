@@ -17,7 +17,7 @@ import torch
 import torch.distributed as dist
 import uvicorn
 from PIL import Image
-from fastapi import FastAPI, HTTPException, Header, Depends, Request, status
+from fastapi import FastAPI, HTTPException, Header, Depends, Request
 from pydantic import BaseModel
 
 import wan
@@ -27,11 +27,11 @@ from utils.gcp_upload import GcpUpload
 
 warnings.filterwarnings("ignore")
 
-uploader = GcpUpload()
 
 # ==============================
 # API Key 鉴权配置
 # ==============================
+
 API_KEY = os.getenv("API_KEY")
 def verify_bearer_token(authorization: str = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
@@ -43,9 +43,11 @@ def verify_bearer_token(authorization: str = Header(None)):
 
     return True
 
+
 # ==============================
 # 数据模型
 # ==============================
+
 class RequestData(BaseModel):
     """数据模型 - 请求"""
     service_type: str  # 服务类型：t2v / i2v
@@ -84,6 +86,7 @@ class InternalResponseData(ResponseData):
 # ==============================
 # 辅助工具
 # ==============================
+
 def parse_args() -> argparse.Namespace:
     """解析参数"""
     parser = argparse.ArgumentParser()
@@ -91,7 +94,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--t2v_lora_dir", type=str, default="/data/models/text-or-image-to-video-models/Wan2.2-Lightning/Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V2.0")
     parser.add_argument("--i2v_ckpt_dir", type=str, default="/data/models/text-or-image-to-video-models/Wan2.2-I2V-A14B")
     parser.add_argument("--i2v_lora_dir", type=str, default="/data/models/text-or-image-to-video-models/Wan2.2-Lightning/Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1")
-    parser.add_argument("--save_dir", type=str, default="test")
+    parser.add_argument("--save_dir", type=str, default="/codespace/generate_results")
     parser.add_argument("--ulysses_size", type=int, default=8)
     parser.add_argument("--t5_fsdp", action="store_true", default=True)
     parser.add_argument("--dit_fsdp", action="store_true", default=True)
@@ -154,6 +157,7 @@ def save_video_file(video: torch.Tensor, save_dir: str, fps: int) -> str:
 # ==============================
 # 推理逻辑
 # ==============================
+
 def build_pipelines(args: argparse.Namespace, rank: int, local_rank: int) -> Tuple:
     """构建 Pipeline"""
     torch.cuda.set_device(local_rank)
@@ -175,6 +179,7 @@ def build_pipelines(args: argparse.Namespace, rank: int, local_rank: int) -> Tup
         lora_dir=args.t2v_lora_dir,
         **common_kwargs
     )
+    t2v_pipe = None
     
     logging.info("Init I2V Pipeline...")
     i2v_pipe = wan.WanI2V(
@@ -252,6 +257,7 @@ class VideoGenerator:
 # ==============================
 # 服务逻辑
 # ==============================
+
 class TaskManager:
     """任务管理"""
     
@@ -332,6 +338,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
     """创建应用"""
     app = FastAPI()
     generator = VideoGenerator(t2v_pipe, i2v_pipe, args, rank)
+    uploader = GcpUpload()
     task_manager = TaskManager(args.save_dir)
     
     # 创建线程池（进程独立）
@@ -358,7 +365,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
         result: InternalResponseData = await loop.run_in_executor(
             thread_pool,
             execute_generation_internal,
-            generator, args, task_id, service_type, prompt, image_url
+            generator, uploader, args, task_id, service_type, prompt, image_url
         )
         
         if result.status == "failed" and rank == 0:
@@ -442,7 +449,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
     return app
 
 
-def execute_generation_internal(generator: VideoGenerator, args: argparse.Namespace,
+def execute_generation_internal(generator: VideoGenerator, uploader: GcpUpload, args: argparse.Namespace,
                                 task_id: str, service_type: str, prompt: str, image_url: Optional[str]):
     """执行内部生成任务"""
     save_root = str(Path(args.save_dir) / Path(task_id))
@@ -539,6 +546,7 @@ async def execute_generation(task_id: str, service_type: str, prompt: str, image
 # ==============================
 # 全局入口
 # ==============================
+
 def main():
     """主程序"""
     args = parse_args()

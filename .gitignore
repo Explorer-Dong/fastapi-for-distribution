@@ -1,15 +1,8 @@
-# model folder
-Wan2.2-I2V-A14B
-Wan2.2-Lightning
-Wan2.2-T2V-A14B
-
-# other folder
+# folder
 __pycache__/
-test/
 build/
 wan.egg-info/
 .venv/
 
-# other file
-.DS_Store
+# file
 .env
