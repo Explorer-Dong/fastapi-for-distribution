@@ -64,9 +64,7 @@ OMP_NUM_THREADS=8 torchrun \
 
 ## 接口说明
 
-### 接口 1：生成视频
-
-T2V 请求示例：
+### 接口 1：文生视频
 
 ```bash
 curl -X POST "http://127.0.0.1:8000/generate" \
@@ -74,16 +72,23 @@ curl -X POST "http://127.0.0.1:8000/generate" \
   -H "Authorization: Bearer $API_KEY" \
   -d '{
     "service_type": "t2v",
-    "prompt": "a cute dog is running"
+    "prompt": "a cute dog is running",
+    "t2v_size": "704*1280"
   }' | jq
 ```
 
-I2V 请求示例：
+字段解释：
+
+- `service_type`：服务类型，可选：`t2v`、`i2v`
+- `prompt`：文本提示词，最大长度 512 token
+- `t2v_size`：文生视频分辨率，可选：`720*1280`、`1280*720`、`480*832`、`832*480`、`704*1280`、`1280*704`
+
+### 接口 2：图生视频
 
 ```bash
 curl -X POST "http://127.0.0.1:8000/generate" \
-  -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $API_KEY" \
   -d '{
     "service_type": "i2v",
     "prompt": "the people in the image start smiling",
@@ -91,7 +96,7 @@ curl -X POST "http://127.0.0.1:8000/generate" \
   }' | jq
 ```
 
-### 接口 2：状态查询
+### 接口 3：状态查询
 
 响应对应任务的状态：
 
@@ -100,10 +105,14 @@ curl -X GET "http://127.0.0.1:8000/query/<task_id>" \
   -H "Authorization: Bearer $API_KEY" | jq
 ```
 
-### 接口 3：健康检查
+### 接口 4：健康检查
 
 服务探活：
 
 ```bash
 curl -X GET "http://127.0.0.1:8000/health" | jq
 ```
+
+## TODO
+
+- [ ] 支持配置图生视频的输出规格

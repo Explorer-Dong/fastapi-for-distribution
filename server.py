@@ -16,14 +16,16 @@ import requests
 import torch
 import torch.distributed as dist
 import uvicorn
+from easydict import EasyDict
 from PIL import Image
-from fastapi import FastAPI, HTTPException, Header, Depends, Request
+from fastapi import Depends, FastAPI, HTTPException, Header, Request
 from pydantic import BaseModel
 
 import wan
 from wan.configs import MAX_AREA_CONFIGS, SIZE_CONFIGS, WAN_CONFIGS
 from wan.utils.utils import save_video
 from utils.gcp_upload import GcpUpload
+
 
 warnings.filterwarnings("ignore")
 
@@ -33,7 +35,9 @@ warnings.filterwarnings("ignore")
 # ==============================
 
 API_KEY = os.getenv("API_KEY")
+
 def verify_bearer_token(authorization: str = Header(None)):
+    """鉴权"""
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing Authorization header")
 
@@ -52,6 +56,7 @@ class RequestData(BaseModel):
     """数据模型 - 请求"""
     service_type: str  # 服务类型：t2v / i2v
     prompt: str  # 文本提示词
+    t2v_size: str  # 文生视频的分辨率
     image_url: Optional[str] = None  # 图片 URL
 
 
@@ -179,7 +184,7 @@ def build_pipelines(args: argparse.Namespace, rank: int, local_rank: int) -> Tup
         lora_dir=args.t2v_lora_dir,
         **common_kwargs
     )
-    t2v_pipe = None
+    # t2v_pipe = None
     
     logging.info("Init I2V Pipeline...")
     i2v_pipe = wan.WanI2V(
@@ -188,6 +193,7 @@ def build_pipelines(args: argparse.Namespace, rank: int, local_rank: int) -> Tup
         lora_dir=args.i2v_lora_dir,
         **common_kwargs
     )
+    i2v_pipe = None
     
     return t2v_pipe, i2v_pipe
 
@@ -201,26 +207,25 @@ class VideoGenerator:
         self.args = args
         self.rank = rank
     
-    def generate(self, service_type: str, prompt: str, save_root: str,
-                 image_url: Optional[str] = None) -> torch.Tensor:
+    def generate(self, service_type: str, prompt: str, t2v_size: str, save_root: str, image_url: Optional[str] = None) -> torch.Tensor:
         """统一生成接口"""
         torch.manual_seed(self.args.base_seed)
         
         if service_type == "t2v":
-            return self._generate_t2v(prompt)
+            return self._generate_t2v(prompt, t2v_size)
         elif service_type == "i2v":
             return self._generate_i2v(prompt, image_url, save_root)
         else:
             raise ValueError(f"不支持的服务类型: {service_type}")
     
-    def _generate_t2v(self, prompt: str) -> torch.Tensor:
+    def _generate_t2v(self, prompt: str, t2v_size: str) -> torch.Tensor:
         """T2V 生成"""
-        cfg = WAN_CONFIGS["t2v-A14B"]
+        cfg: EasyDict = WAN_CONFIGS["t2v-A14B"]
         logging.info(f"[RANK {self.rank}] T2V生成: {prompt}")
         
         video = self.t2v_pipe.generate(
             prompt,
-            size=SIZE_CONFIGS["1280*720"],
+            size=SIZE_CONFIGS[t2v_size],
             frame_num=cfg.frame_num,
             shift=cfg.sample_shift,
             sample_solver="euler",
@@ -232,7 +237,7 @@ class VideoGenerator:
     
     def _generate_i2v(self, prompt: str, img_url: str, save_root: str) -> torch.Tensor:
         """I2V 生成"""
-        cfg = WAN_CONFIGS["i2v-A14B"]
+        cfg: EasyDict = WAN_CONFIGS["i2v-A14B"]
         
         # 下载图片
         image_path = os.path.join(save_root, "input_image.jpg")
@@ -284,7 +289,7 @@ class TaskManager:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data.model_dump(), f, ensure_ascii=False, indent=2)
     
-    async def create_task(self, task_id: str, service_type: str, prompt: str, image_url: Optional[str] = None) -> None:
+    async def create_task(self, task_id: str, service_type: str, prompt: str, t2v_size: str, image_url: Optional[str] = None) -> None:
         """创建任务"""
         task_dir = self.save_dir / task_id
         task_dir.mkdir(parents=True, exist_ok=True)
@@ -292,6 +297,7 @@ class TaskManager:
         metadata = MetaData(
             service_type=service_type,
             prompt=prompt,
+            t2v_size=t2v_size,
             image_url=image_url,
             task_id=task_id,
             status="pending",
@@ -352,6 +358,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
         task_id = data.get("task_id")
         service_type = data.get("service_type", "t2v")
         prompt = data.get("prompt")
+        t2v_size = data.get("t2v_size")
         image_url = data.get("image_url")
         
         if rank == 0:
@@ -365,7 +372,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
         result: InternalResponseData = await loop.run_in_executor(
             thread_pool,
             execute_generation_internal,
-            generator, uploader, args, task_id, service_type, prompt, image_url
+            generator, uploader, args, task_id, service_type, prompt, t2v_size, image_url
         )
         
         if result.status == "failed" and rank == 0:
@@ -382,10 +389,12 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
         @app.post("/generate", response_model=ResponseData)
         async def generate(req: RequestData, api_key: bool = Depends(verify_bearer_token)):
             """生成视频"""
+
             # 验证参数
-            if req.service_type not in ["t2v", "i2v"]:
+            if req.service_type not in ("t2v", "i2v"):
                 raise HTTPException(status_code=400, detail="service_type 必须为 't2v' 或 'i2v'")
-            
+            if req.service_type == "t2v" and req.t2v_size not in ("720*1280", "1280*720", "480*832", "832*480", "704*1280", "1280*704"):
+                raise HTTPException(status_code=400, detail="不支持的文生视频分辨率，请检查是否为 '720*1280'、'1280*720'、'480*832'、'832*480'、'704*1280' 或 '1280*704'")
             if req.service_type == "i2v" and not req.image_url:
                 raise HTTPException(status_code=400, detail="i2v 必须提供 image_url")
             
@@ -399,7 +408,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
             # 创建任务
             timestamp = time.strftime("%Y%m%d-%H%M%S")
             task_id = f"{req.service_type}_{timestamp}_{uuid.uuid4().hex[:8]}"
-            await task_manager.create_task(task_id, req.service_type, req.prompt, req.image_url)
+            await task_manager.create_task(task_id, req.service_type, req.prompt, req.t2v_size, req.image_url)
             logging.info(f"创建任务: {task_id}, 类型: {req.service_type}")
             
             # 切换为繁忙
@@ -407,7 +416,8 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
             
             # 异步执行
             asyncio.create_task(execute_generation(
-                task_id, req.service_type, req.prompt, req.image_url,
+                task_id,
+                req.service_type, req.prompt, req.t2v_size, req.image_url,
                 world_size, args, task_manager
             ))
             
@@ -450,12 +460,12 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
 
 
 def execute_generation_internal(generator: VideoGenerator, uploader: GcpUpload, args: argparse.Namespace,
-                                task_id: str, service_type: str, prompt: str, image_url: Optional[str]):
+                                task_id: str, service_type: str, prompt: str, t2v_size: str, image_url: Optional[str]):
     """执行内部生成任务"""
     save_root = str(Path(args.save_dir) / Path(task_id))
     try:
         # 生成视频
-        video = generator.generate(service_type, prompt, save_root, image_url)
+        video = generator.generate(service_type, prompt, t2v_size, save_root, image_url)
         
         # 显卡同步
         torch.cuda.synchronize()
@@ -465,9 +475,10 @@ def execute_generation_internal(generator: VideoGenerator, uploader: GcpUpload, 
         # 保存结果
         video_url = None
         if generator.rank == 0:
-            cfg = WAN_CONFIGS[f"{service_type}-A14B"]
-            video_path = save_video_file(video, save_root, cfg.sample_fps)
-            video_url = uploader.upload_file(local_file_path=video_path, s3_file_key=f"{uuid.uuid4().hex[:8]}.mp4")
+            cfg: EasyDict = WAN_CONFIGS[f"{service_type}-A14B"]
+            local_video_path: str = save_video_file(video, save_root, cfg.sample_fps)
+            remote_video_path: str = str(Path("video") / f"{uuid.uuid4().hex[:8]}.mp4")
+            video_url = uploader.upload_file(local_file_path=local_video_path, s3_file_key=remote_video_path)
         del video
         
         # 清空缓存
@@ -488,7 +499,8 @@ def execute_generation_internal(generator: VideoGenerator, uploader: GcpUpload, 
         )
 
 
-async def execute_generation(task_id: str, service_type: str, prompt: str, image_url: Optional[str],
+async def execute_generation(task_id: str,
+                             service_type: str, prompt: str, t2v_size: str, image_url: Optional[str],
                              world_size: int, args: argparse.Namespace, task_manager: TaskManager) -> None:
     """执行生成任务"""
     start_time = time.perf_counter()
@@ -502,6 +514,7 @@ async def execute_generation(task_id: str, service_type: str, prompt: str, image
             task_id=task_id,
             service_type=service_type,
             prompt=prompt,
+            t2v_size=t2v_size,
             image_url=image_url
         )
         # 使用 asyncio.to_thread 避免阻塞
