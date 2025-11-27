@@ -501,8 +501,8 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
             # 检查是否可以接受新任务
             if not await task_manager.can_accept_task():
                 raise HTTPException(
-                    status_code=429,
-                    detail="队列已满，请稍后再试。"
+                    status_code=503,
+                    detail="推理资源不足，请稍后再试。"
                 )
             
             # 创建任务
