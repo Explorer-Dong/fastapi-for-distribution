@@ -16,6 +16,7 @@ import requests
 import torch
 import torch.distributed as dist
 import uvicorn
+from dotenv import load_dotenv
 from easydict import EasyDict
 from PIL import Image
 from fastapi import Depends, FastAPI, HTTPException, Header, Request
@@ -24,10 +25,9 @@ from pydantic import BaseModel
 import wan
 from wan.configs import MAX_AREA_CONFIGS, SIZE_CONFIGS, WAN_CONFIGS
 from wan.utils.utils import save_video
-from utils.gcp_upload import GcpUpload
-from utils.s3_upload import S3Upload
+from utils.uploader import upload_file
 
-
+load_dotenv()
 warnings.filterwarnings("ignore")
 
 
@@ -209,7 +209,7 @@ class VideoGenerator:
         self.args = args
         self.rank = rank
     
-    def generate(self, service_type: str, prompt: str, t2v_size: str, save_root: str, image_url: Optional[str] = None) -> torch.Tensor:
+    def generate(self, service_type: str, prompt: str, t2v_size: Optional[str], save_root: str, image_url: Optional[str] = None) -> torch.Tensor:
         """统一生成接口"""
         torch.manual_seed(self.args.base_seed)
         
@@ -291,7 +291,7 @@ class TaskManager:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data.model_dump(), f, ensure_ascii=False, indent=2)
     
-    async def create_task(self, task_id: str, service_type: str, prompt: str, t2v_size: str, image_url: Optional[str] = None) -> None:
+    async def create_task(self, task_id: str, service_type: str, prompt: str, t2v_size: Optional[str], image_url: Optional[str] = None) -> None:
         """创建任务"""
         task_dir = self.save_dir / task_id
         task_dir.mkdir(parents=True, exist_ok=True)
@@ -342,8 +342,8 @@ class TaskManager:
             self.free ^= True
 
 
-def execute_generation_internal(generator: VideoGenerator, uploader: GcpUpload, args: argparse.Namespace,
-                                task_id: str, service_type: str, prompt: str, t2v_size: str, image_url: Optional[str]):
+def execute_generation_internal(generator: VideoGenerator, args: argparse.Namespace,
+                                task_id: str, service_type: str, prompt: str, t2v_size: Optional[str], image_url: Optional[str]):
     """执行内部生成任务"""
     save_root = str(Path(args.save_dir) / Path(task_id))
     try:
@@ -361,7 +361,7 @@ def execute_generation_internal(generator: VideoGenerator, uploader: GcpUpload, 
             cfg: EasyDict = WAN_CONFIGS[f"{service_type}-A14B"]
             local_video_path: str = save_video_file(video, save_root, cfg.sample_fps)
             remote_video_path: str = str(Path("video") / f"{uuid.uuid4().hex[:8]}.mp4")
-            video_url = uploader.upload_file(local_file_path=local_video_path, s3_file_key=remote_video_path)
+            video_url = upload_file(local_file_path=local_video_path, s3_file_key=remote_video_path)
         del video
         
         # 清空缓存
@@ -445,7 +445,6 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
     # 实例化对象
     app = FastAPI()
     generator = VideoGenerator(t2v_pipe, i2v_pipe, args, rank)
-    uploader = GcpUpload() if args.object_storage_source == "gcs" else S3Upload()
     task_manager = TaskManager(args.save_dir)
     thread_pool = ThreadPoolExecutor(max_workers=args.max_workers)
     
@@ -472,7 +471,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
         result: InternalResponseData = await loop.run_in_executor(
             thread_pool,
             execute_generation_internal,
-            generator, uploader, args, task_id, service_type, prompt, t2v_size, image_url
+            generator, args, task_id, service_type, prompt, t2v_size, image_url
         )
         
         if result.status == "failed" and rank == 0:
