@@ -113,5 +113,13 @@ curl -X GET "http://127.0.0.1:8000/health" | jq
 
 ## TODO
 
-- [ ] 规范状态码
+模型侧：
+
+- [ ] 测试并行的性能（2 卡、4 卡）
+- [ ] 考虑优化推理（对齐：林）
+
+代码侧：
+
+- [ ] 规范状态码，见 [Apifox](https://app.apifox.com/project/7458151) 文档
 - [ ] 支持配置图生视频的输出规格
+- [ ] 用 [ruff](https://zhuanlan.zhihu.com/p/679246519) 格式化代码

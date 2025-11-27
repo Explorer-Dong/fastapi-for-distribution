@@ -27,20 +27,11 @@ dependencies = [
     "dashscope",
     "imageio-ffmpeg",
     "numpy>=1.23.5,<2",
+    "huggingface-hub[cli]",
     "ninja>=1.13.0",
     "flash-attn==2.8.3",
     "fastapi>=0.121.1",
     "uvicorn>=0.38.0",
-]
-
-[project.optional-dependencies]
-dev = [
-    "pytest",
-    "black",
-    "flake8",
-    "isort",
-    "mypy",
-    "huggingface-hub[cli]"
 ]
 
 [tool.setuptools]
@@ -49,15 +40,9 @@ packages = ["wan"]
 [tool.setuptools.package-data]
 "wan" = ["**/*.py"]
 
-[tool.black]
-line-length = 88
-
-[tool.isort]
-profile = "black"
-
-[tool.mypy]
-strict = true
+[tool.ruff]
+line-length = 80  # 代码最大行宽
+select = ["F", "E", "W", "UP"]  # 选择的规则
 
 [tool.uv.extra-build-dependencies]
 flash-attn = ["torch"]
-
