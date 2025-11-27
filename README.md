@@ -44,13 +44,11 @@ source .venv/bin/activate
 # OMP_NUM_THREADS - 一个进程的线程数，至少为 8
 # nproc_per_node - 当前使用的显卡数量，填 4 或 8
 # save_dir - 生成数据的本地持久化路径，填挂载的共享数据卷（每一个镜像服务的持久化路径应当相同）
-# object_storage_source - 生成数据的远程持久化路径，可选 gcs 和 s3
 # api_host - FastAPI 服务启动地址，填 127.0.0.1 表示仅本地调试，填 0.0.0.0 表示支持公网访问（需配置防火墙）
 # api_port - FastAPI 服务启动端口，默认 8000
 OMP_NUM_THREADS=8 torchrun \
   --nproc_per_node 8 server.py \
   --save_dir /codespace/generate_results \
-  --object_storage_source s3 \
   --api_host 127.0.0.1 \
   --api_port 8000
 ```
@@ -115,4 +113,5 @@ curl -X GET "http://127.0.0.1:8000/health" | jq
 
 ## TODO
 
+- [ ] 规范状态码
 - [ ] 支持配置图生视频的输出规格

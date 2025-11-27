@@ -101,7 +101,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--i2v_ckpt_dir", type=str, default="/data/models/text-or-image-to-video-models/Wan2.2-I2V-A14B")
     parser.add_argument("--i2v_lora_dir", type=str, default="/data/models/text-or-image-to-video-models/Wan2.2-Lightning/Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1")
     parser.add_argument("--save_dir", type=str, default="/codespace/generate_results")
-    parser.add_argument("--object_storage_source", type=str, default="s3")
     parser.add_argument("--ulysses_size", type=int, default=8)
     parser.add_argument("--t5_fsdp", action="store_true", default=True)
     parser.add_argument("--dit_fsdp", action="store_true", default=True)
