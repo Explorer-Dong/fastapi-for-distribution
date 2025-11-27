@@ -25,6 +25,7 @@ import wan
 from wan.configs import MAX_AREA_CONFIGS, SIZE_CONFIGS, WAN_CONFIGS
 from wan.utils.utils import save_video
 from utils.gcp_upload import GcpUpload
+from utils.s3_upload import S3Upload
 
 
 warnings.filterwarnings("ignore")
@@ -56,7 +57,7 @@ class RequestData(BaseModel):
     """数据模型 - 请求"""
     service_type: str  # 服务类型：t2v / i2v
     prompt: str  # 文本提示词
-    t2v_size: str  # 文生视频的分辨率
+    t2v_size: Optional[str] = None  # 文生视频的分辨率
     image_url: Optional[str] = None  # 图片 URL
 
 
@@ -100,6 +101,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--i2v_ckpt_dir", type=str, default="/data/models/text-or-image-to-video-models/Wan2.2-I2V-A14B")
     parser.add_argument("--i2v_lora_dir", type=str, default="/data/models/text-or-image-to-video-models/Wan2.2-Lightning/Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1")
     parser.add_argument("--save_dir", type=str, default="/codespace/generate_results")
+    parser.add_argument("--object_storage_source", type=str, default="s3")
     parser.add_argument("--ulysses_size", type=int, default=8)
     parser.add_argument("--t5_fsdp", action="store_true", default=True)
     parser.add_argument("--dit_fsdp", action="store_true", default=True)
@@ -193,7 +195,7 @@ def build_pipelines(args: argparse.Namespace, rank: int, local_rank: int) -> Tup
         lora_dir=args.i2v_lora_dir,
         **common_kwargs
     )
-    i2v_pipe = None
+    # i2v_pipe = None
     
     return t2v_pipe, i2v_pipe
 
@@ -340,16 +342,114 @@ class TaskManager:
             self.free ^= True
 
 
+def execute_generation_internal(generator: VideoGenerator, uploader: GcpUpload, args: argparse.Namespace,
+                                task_id: str, service_type: str, prompt: str, t2v_size: str, image_url: Optional[str]):
+    """执行内部生成任务"""
+    save_root = str(Path(args.save_dir) / Path(task_id))
+    try:
+        # 生成视频
+        video = generator.generate(service_type, prompt, t2v_size, save_root, image_url)
+        
+        # 显卡同步
+        torch.cuda.synchronize()
+        if dist.is_initialized():
+            dist.barrier()
+        
+        # 保存结果
+        video_url = None
+        if generator.rank == 0:
+            cfg: EasyDict = WAN_CONFIGS[f"{service_type}-A14B"]
+            local_video_path: str = save_video_file(video, save_root, cfg.sample_fps)
+            remote_video_path: str = str(Path("video") / f"{uuid.uuid4().hex[:8]}.mp4")
+            video_url = uploader.upload_file(local_file_path=local_video_path, s3_file_key=remote_video_path)
+        del video
+        
+        # 清空缓存
+        torch.cuda.empty_cache()
+        
+        return InternalResponseData(
+            status="success",
+            rank=generator.rank,
+            video_url=video_url
+        )
+    except Exception as e:
+        error_msg = str(e)
+        logging.error(f"[RANK {generator.rank}] 生成失败: {error_msg}", exc_info=True)
+        return InternalResponseData(
+            status="failed",
+            status_msg=error_msg,
+            rank=generator.rank,
+        )
+
+
+async def execute_generation(task_id: str,
+                             service_type: str, prompt: str, t2v_size: Optional[str], image_url: Optional[str],
+                             world_size: int, args: argparse.Namespace, task_manager: TaskManager) -> None:
+    """执行生成任务"""
+    start_time = time.perf_counter()
+    save_root = os.path.join(args.save_dir, task_id)
+    os.makedirs(save_root, exist_ok=True)
+    
+    # 向所有进程发送请求
+    async def post_to_rank(rank: int) -> InternalResponseData:
+        internal_url = f"http://{args.api_host}:{args.api_port + rank}/internal_generate"
+        payload = InternalRequestData(
+            task_id=task_id,
+            service_type=service_type,
+            prompt=prompt,
+            t2v_size=t2v_size,
+            image_url=image_url
+        )
+        # 使用 asyncio.to_thread 避免阻塞
+        return await asyncio.to_thread(
+            lambda: InternalResponseData(**requests.post(
+                internal_url,
+                json=payload.model_dump(),
+                timeout=600
+            ).json())
+        )
+    
+    # 收集结果
+    results: List[InternalResponseData] = await asyncio.gather(*[post_to_rank(rank) for rank in range(world_size)])
+    
+    # 错误响应
+    errors = [res for res in results if res.status == "failed"]
+    if errors:
+        error_msg = errors[0].status_msg
+        await task_manager.update_metadata(
+            task_id, "failed",
+            status_msg=error_msg,
+            failed_at=datetime.now().isoformat()
+        )
+        logging.error(f"任务 {task_id} 失败: {error_msg}")
+        return
+    
+    # 正确响应
+    video_url = results[0].video_url
+    generation_time = time.perf_counter() - start_time
+    await task_manager.update_metadata(
+        task_id, "success",
+        video_url=video_url,
+        generation_time=round(generation_time, 2),
+        finished_at=datetime.now().isoformat()
+    )
+    logging.info(f"任务 [{task_id}] 完成，耗时: [{generation_time:.2f}] 秒")
+    
+    # 切换为空闲
+    await task_manager.change_status()
+
+
 def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_size: int) -> FastAPI:
-    """创建应用"""
+    """创建应用，实现具体的路由逻辑"""
+
+    # 实例化对象
     app = FastAPI()
     generator = VideoGenerator(t2v_pipe, i2v_pipe, args, rank)
-    uploader = GcpUpload()
+    uploader = GcpUpload() if args.object_storage_source == "gcs" else S3Upload()
     task_manager = TaskManager(args.save_dir)
-    
-    # 创建线程池（进程独立）
     thread_pool = ThreadPoolExecutor(max_workers=args.max_workers)
     
+    # 内部进程服务路由
     @app.post("/internal_generate", response_model=InternalResponseData)
     async def internal_generate(req: Request):
         """内部生成接口（在独立线程中执行）"""
@@ -384,7 +484,7 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
         
         return result
     
-    # 主进程接口
+    # 主进程控制路由
     if rank == 0:
         @app.post("/generate", response_model=ResponseData)
         async def generate(req: RequestData, api_key: bool = Depends(verify_bearer_token)):
@@ -457,103 +557,6 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
             return {"status": "healthy", "rank": rank, "world_size": world_size}
     
     return app
-
-
-def execute_generation_internal(generator: VideoGenerator, uploader: GcpUpload, args: argparse.Namespace,
-                                task_id: str, service_type: str, prompt: str, t2v_size: str, image_url: Optional[str]):
-    """执行内部生成任务"""
-    save_root = str(Path(args.save_dir) / Path(task_id))
-    try:
-        # 生成视频
-        video = generator.generate(service_type, prompt, t2v_size, save_root, image_url)
-        
-        # 显卡同步
-        torch.cuda.synchronize()
-        if dist.is_initialized():
-            dist.barrier()
-        
-        # 保存结果
-        video_url = None
-        if generator.rank == 0:
-            cfg: EasyDict = WAN_CONFIGS[f"{service_type}-A14B"]
-            local_video_path: str = save_video_file(video, save_root, cfg.sample_fps)
-            remote_video_path: str = str(Path("video") / f"{uuid.uuid4().hex[:8]}.mp4")
-            video_url = uploader.upload_file(local_file_path=local_video_path, s3_file_key=remote_video_path)
-        del video
-        
-        # 清空缓存
-        torch.cuda.empty_cache()
-        
-        return InternalResponseData(
-            status="success",
-            rank=generator.rank,
-            video_url=video_url
-        )
-    except Exception as e:
-        error_msg = str(e)
-        logging.error(f"[RANK {generator.rank}] 生成失败: {error_msg}", exc_info=True)
-        return InternalResponseData(
-            status="failed",
-            status_msg=error_msg,
-            rank=generator.rank,
-        )
-
-
-async def execute_generation(task_id: str,
-                             service_type: str, prompt: str, t2v_size: str, image_url: Optional[str],
-                             world_size: int, args: argparse.Namespace, task_manager: TaskManager) -> None:
-    """执行生成任务"""
-    start_time = time.perf_counter()
-    save_root = os.path.join(args.save_dir, task_id)
-    os.makedirs(save_root, exist_ok=True)
-    
-    # 向所有进程发送请求
-    async def post_to_rank(rank: int) -> InternalResponseData:
-        internal_url = f"http://{args.api_host}:{args.api_port + rank}/internal_generate"
-        payload = InternalRequestData(
-            task_id=task_id,
-            service_type=service_type,
-            prompt=prompt,
-            t2v_size=t2v_size,
-            image_url=image_url
-        )
-        # 使用 asyncio.to_thread 避免阻塞
-        return await asyncio.to_thread(
-            lambda: InternalResponseData(**requests.post(
-                internal_url,
-                json=payload.model_dump(),
-                timeout=600
-            ).json())
-        )
-    
-    # 收集结果
-    results: List[InternalResponseData] = await asyncio.gather(*[post_to_rank(rank) for rank in range(world_size)])
-    
-    # 错误响应
-    errors = [res for res in results if res.status == "failed"]
-    if errors:
-        error_msg = errors[0].status_msg
-        await task_manager.update_metadata(
-            task_id, "failed",
-            status_msg=error_msg,
-            failed_at=datetime.now().isoformat()
-        )
-        logging.error(f"任务 {task_id} 失败: {error_msg}")
-        return
-    
-    # 正确响应
-    video_url = results[0].video_url
-    generation_time = time.perf_counter() - start_time
-    await task_manager.update_metadata(
-        task_id, "success",
-        video_url=video_url,
-        generation_time=round(generation_time, 2),
-        finished_at=datetime.now().isoformat()
-    )
-    logging.info(f"任务 [{task_id}] 完成，耗时: [{generation_time:.2f}] 秒")
-    
-    # 切换为空闲
-    await task_manager.change_status()
 
 
 # ==============================

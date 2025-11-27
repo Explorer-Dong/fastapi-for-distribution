@@ -40,29 +40,29 @@ source .venv/bin/activate
 
 ### 启动服务
 
-配置参数：
-
-```bash
-# 生成视频和状态查询需要鉴权，将 API_KEY 加载到环境变量
-export API_KEY=wan-api-key  # 具体的值后期可以修改
-```
-
-分布式启动：
-
 ```bash
 # OMP_NUM_THREADS - 一个进程的线程数，至少为 8
 # nproc_per_node - 当前使用的显卡数量，填 4 或 8
-# save_dir - 生成数据的持久化路径，填挂载的共享数据卷（每一个镜像服务的持久化路径应当相同）
+# save_dir - 生成数据的本地持久化路径，填挂载的共享数据卷（每一个镜像服务的持久化路径应当相同）
+# object_storage_source - 生成数据的远程持久化路径，可选 gcs 和 s3
 # api_host - FastAPI 服务启动地址，填 127.0.0.1 表示仅本地调试，填 0.0.0.0 表示支持公网访问（需配置防火墙）
 # api_port - FastAPI 服务启动端口，默认 8000
 OMP_NUM_THREADS=8 torchrun \
   --nproc_per_node 8 server.py \
   --save_dir /codespace/generate_results \
+  --object_storage_source s3 \
   --api_host 127.0.0.1 \
   --api_port 8000
 ```
 
 ## 接口说明
+
+接口调用前，需要配置服务密钥：
+
+```bash
+# 生成视频和状态查询需要鉴权，将 API_KEY 加载到环境变量
+export API_KEY=wan-api-key  # 具体的值后期可以修改
+```
 
 ### 接口 1：文生视频
 
