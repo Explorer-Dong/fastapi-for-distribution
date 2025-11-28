@@ -41,7 +41,7 @@ packages = ["wan"]
 "wan" = ["**/*.py"]
 
 [tool.ruff]
-line-length = 80  # 代码最大行宽
+line-length = 100  # 代码最大行宽
 select = ["F", "E", "W", "UP"]  # 选择的规则
 
 [tool.uv.extra-build-dependencies]
