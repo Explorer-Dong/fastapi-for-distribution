@@ -131,8 +131,6 @@ curl -X GET "http://127.0.0.1:8000/health" | jq
 
 代码侧：
 
-- [ ] 检查文件上传逻辑，是不是多个进程都上传导致的时延
 - [ ] 服务挂掉后中断服务并释放资源
 - [ ] 规范状态码，见 [Apifox](https://app.apifox.com/project/7458151) 文档
 - [ ] 支持配置图生视频的输出规格
-- [ ] 用 [ruff](https://zhuanlan.zhihu.com/p/679246519) 格式化代码
