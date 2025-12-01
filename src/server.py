@@ -182,7 +182,7 @@ async def execute_generation(
 
     async def post_to_rank(rank: int) -> InternalResponseData:
         """向所有进程发送请求"""
-        internal_url = f"http://{args.api_host}:{args.api_port + rank}/internal_generate"
+        internal_url = f"http://127.0.0.1:{args.api_port + rank}/internal_generate"
         payload = InternalRequestData(
             task_id=task_id,
             service_type=service_type,
