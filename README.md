@@ -63,10 +63,10 @@ python src/main.py \
 # api_host - FastAPI 服务启动地址，填 127.0.0.1 表示仅本地调试，填 0.0.0.0 表示支持公网访问（需配置防火墙）
 # api_port - FastAPI 服务启动端口，默认 8000
 OMP_NUM_THREADS=1 torchrun \
+  --nproc_per_node 8 src/main.py \
   --t5_fsdp \
   --dit_fsdp \
   --use_sp \
-  --nproc_per_node 8 src/main.py \
   --save_dir /codespace/generate_results \
   --api_host 127.0.0.1 \
   --api_port 8000
