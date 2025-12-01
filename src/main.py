@@ -17,7 +17,7 @@ import torch.distributed as dist
 import uvicorn
 from dotenv import load_dotenv
 from easydict import EasyDict
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from PIL import Image
 from pydantic import BaseModel
 
@@ -653,9 +653,13 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
 
             return response
 
-        @app.get("/health")
+        @app.get("/health", status_code=status.HTTP_200_OK)
         async def health():
-            """健康检查"""
+            """health check
+
+            Returns:
+                dict: healthy info
+            """
             return {"status": "healthy", "rank": rank, "world_size": world_size}
 
     return app

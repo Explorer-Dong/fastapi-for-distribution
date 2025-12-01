@@ -47,7 +47,7 @@ source .venv/bin/activate
 # api_host - FastAPI 服务启动地址，填 127.0.0.1 表示仅本地调试，填 0.0.0.0 表示支持公网访问（需配置防火墙）
 # api_port - FastAPI 服务启动端口，默认 8000
 OMP_NUM_THREADS=8 torchrun \
-  --nproc_per_node 8 server.py \
+  --nproc_per_node 8 src/main.py \
   --save_dir /codespace/generate_results \
   --api_host 127.0.0.1 \
   --api_port 8000
@@ -131,6 +131,8 @@ curl -X GET "http://127.0.0.1:8000/health" | jq
 
 代码侧：
 
-- [ ] 服务挂掉后中断服务并释放资源
+- [ ] 内部 host 是否要始终设置为 127.0.0.1
+- [ ] 并发问题
+- [ ] 支持查看图片下载耗时
 - [ ] 规范状态码，见 [Apifox](https://app.apifox.com/project/7458151) 文档
 - [ ] 支持配置图生视频的输出规格
