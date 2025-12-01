@@ -3,7 +3,6 @@ Customized Tools
 """
 
 import io
-import logging
 import os
 from pathlib import Path
 
@@ -15,26 +14,12 @@ from PIL import Image
 from wan.utils.utils import save_video
 
 
-def init_logging(rank: int) -> None:
-    """initialize logging format
-
-    Args:
-        rank (int): process rank
-    """
-    level = logging.INFO if rank == 0 else logging.ERROR
-    logging.basicConfig(
-        level=level,
-        format=f"[RANK {rank}] %(asctime)s %(levelname)s: %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
-
-
 def get_dist_env() -> tuple[int, int, int]:
     """获取分布式环境"""
     return (
-        int(os.getenv("RANK")),
-        int(os.getenv("WORLD_SIZE")),
-        int(os.getenv("LOCAL_RANK")),
+        int(os.getenv("RANK", 0)),
+        int(os.getenv("WORLD_SIZE", 1)),
+        int(os.getenv("LOCAL_RANK", 0)),
     )
 
 

@@ -88,7 +88,7 @@ def build_pipelines(args: argparse.Namespace, rank: int, local_rank: int) -> tup
         "rank": rank,
         "t5_fsdp": args.t5_fsdp,
         "dit_fsdp": args.dit_fsdp,
-        "use_sp": args.ulysses_size > 1,
+        "use_sp": args.use_sp,
         "t5_cpu": args.t5_cpu,
         "convert_model_dtype": args.convert_model_dtype,
     }

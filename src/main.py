@@ -4,10 +4,10 @@ import torch
 import torch.distributed as dist
 import uvicorn
 
-from config import API_KEY, parse_args
+from config import API_KEY, config_logging_format, parse_args
 from inference import build_pipelines
 from server import create_app
-from utils import get_dist_env, init_logging
+from utils import get_dist_env
 
 
 def main():
@@ -16,7 +16,7 @@ def main():
     # config
     args = parse_args()
     rank, world_size, local_rank = get_dist_env()
-    init_logging(rank)
+    config_logging_format(rank)
 
     # auth
     if rank == 0:

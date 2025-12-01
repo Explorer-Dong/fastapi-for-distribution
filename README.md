@@ -40,13 +40,32 @@ source .venv/bin/activate
 
 ### 启动服务
 
+单卡启动：
+
 ```bash
-# OMP_NUM_THREADS - 一个进程的线程数，至少为 8
-# nproc_per_node - 当前使用的显卡数量，填 4 或 8
+# 可配置的参数
 # save_dir - 生成数据的本地持久化路径，填挂载的共享数据卷（每一个镜像服务的持久化路径应当相同）
 # api_host - FastAPI 服务启动地址，填 127.0.0.1 表示仅本地调试，填 0.0.0.0 表示支持公网访问（需配置防火墙）
 # api_port - FastAPI 服务启动端口，默认 8000
-OMP_NUM_THREADS=8 torchrun \
+python src/main.py \
+  --convert_model_dtype \
+  --save_dir /codespace/generate_results \
+  --api_host 127.0.0.1 \
+  --api_port 8000
+```
+
+分布式启动（2 卡、4 卡、8 卡）：
+
+```bash
+# 可配置的参数
+# nproc_per_node - 当前使用的显卡数量，暂时只支持 4 或 8
+# save_dir - 生成数据的本地持久化路径，填挂载的共享数据卷（每一个镜像服务的持久化路径应当相同）
+# api_host - FastAPI 服务启动地址，填 127.0.0.1 表示仅本地调试，填 0.0.0.0 表示支持公网访问（需配置防火墙）
+# api_port - FastAPI 服务启动端口，默认 8000
+OMP_NUM_THREADS=1 torchrun \
+  --t5_fsdp \
+  --dit_fsdp \
+  --use_sp \
   --nproc_per_node 8 src/main.py \
   --save_dir /codespace/generate_results \
   --api_host 127.0.0.1 \
@@ -111,6 +130,23 @@ curl -X GET "http://127.0.0.1:8000/query/<task_id>" \
 curl -X GET "http://127.0.0.1:8000/health" | jq
 ```
 
+## 推理性能
+
+推理配置：
+
+- 帧率：16
+- 分辨率：720p
+- 不考虑 I/O 开销
+
+推理时间（秒）：
+
+| H200 数量 | T2V  | I2V  |
+| :-------: | :--: | :--: |
+|     1     |   150   |      |
+|     2     |      |      |
+|     4     |      |      |
+|     8     |      |      |
+
 ## TODO
 
 模型侧：
@@ -133,6 +169,7 @@ curl -X GET "http://127.0.0.1:8000/health" | jq
 
 - [ ] 内部 host 是否要始终设置为 127.0.0.1
 - [ ] 并发问题
-- [ ] 支持查看图片下载耗时
 - [ ] 规范状态码，见 [Apifox](https://app.apifox.com/project/7458151) 文档
+- [ ] 支持查看图片下载耗时
+- [ ] 支持两卡或一卡需要分离 T2V 和 I2V 服务
 - [ ] 支持配置图生视频的输出规格

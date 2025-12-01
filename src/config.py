@@ -3,6 +3,7 @@ Global Config
 """
 
 import argparse
+import logging
 import os
 
 from dotenv import load_dotenv
@@ -32,6 +33,8 @@ def parse_args() -> argparse.Namespace:
     Returns:
         argparse.Namespace: configurable args
     """
+
+    # 单卡运行默认配置
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--t2v_ckpt_dir",
@@ -54,17 +57,31 @@ def parse_args() -> argparse.Namespace:
         default="/data/models/text-or-image-to-video-models/Wan2.2-Lightning/Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1",
     )
     parser.add_argument("--save_dir", type=str, default="/codespace/generate_results")
-    parser.add_argument("--ulysses_size", type=int, default=8)
-    parser.add_argument("--t5_fsdp", action="store_true", default=True)
-    parser.add_argument("--dit_fsdp", action="store_true", default=True)
-    parser.add_argument("--t5_cpu", action="store_true", default=False)
+    parser.add_argument("--use_sp", action="store_true")
+    parser.add_argument("--t5_fsdp", action="store_true")
+    parser.add_argument("--dit_fsdp", action="store_true")
+    parser.add_argument("--t5_cpu", action="store_true")
+    parser.add_argument("--convert_model_dtype", action="store_true", help="works without FSDP")
     parser.add_argument("--sample_steps", type=int, default=4)
-    parser.add_argument("--convert_model_dtype", action="store_true")
     parser.add_argument("--base_seed", type=int, default=42)
     parser.add_argument("--api_host", type=str, default="127.0.0.1")
     parser.add_argument("--api_port", type=int, default=8000)
     parser.add_argument("--max_workers", type=int, default=8)
     return parser.parse_args()
+
+
+def config_logging_format(rank: int) -> None:
+    """config logging format
+
+    Args:
+        rank (int): process rank
+    """
+    level = logging.INFO if rank == 0 else logging.ERROR
+    logging.basicConfig(
+        level=level,
+        format=f"Rank[{rank}] %(asctime)s %(levelname)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
 
 
 def verify_bearer_token(authorization: str = Header(None)) -> bool:
