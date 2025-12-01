@@ -26,6 +26,7 @@ valid_t2v_size = [
     "1280*704",
 ]
 
+remote_storage_path_prefix = 'videos'
 
 def parse_args() -> argparse.Namespace:
     """parse args

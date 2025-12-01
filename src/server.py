@@ -21,7 +21,7 @@ from dotenv import load_dotenv
 from easydict import EasyDict
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 
-from config import valid_t2v_size, verify_bearer_token
+from config import remote_storage_path_prefix, valid_t2v_size, verify_bearer_token
 from inference import VideoGenerator
 from schema import InternalRequestData, InternalResponseData, MetaData, RequestData, ResponseData
 from utils import save_video_file
@@ -216,7 +216,7 @@ async def execute_generation(
 
     # 正确响应
     local_video_path = results[0].local_video_path
-    remote_video_path: str = str(Path("video") / f"{uuid.uuid4().hex[:8]}.mp4")
+    remote_video_path: str = str(Path(remote_storage_path_prefix) / f"{uuid.uuid4().hex[:8]}.mp4")
     upload_start_time = time.perf_counter()
     video_url = upload_file(local_video_path, remote_video_path)
     end_time = time.perf_counter()
