@@ -107,15 +107,22 @@ class TaskManager:
 
         return await asyncio.to_thread(self._read_metadata, metadata_filepath)
 
-    async def can_accept_task(self) -> bool:
-        """检查是否可以接受新任务"""
+    async def try_acquire_resource(self) -> bool:
+        """try to acquire inference resource
+
+        Returns:
+            bool: whether acquired resource
+        """
         async with self._lock:
+            if self.free:
+                self.free = False
+                return True
             return self.free
 
-    async def change_status(self) -> None:
-        """改变活跃状态"""
+    async def release_resource(self) -> None:
+        """release inference resource"""
         async with self._lock:
-            self.free ^= True
+            self.free = True
 
 
 def execute_generation_internal(
@@ -201,7 +208,7 @@ async def execute_generation(
         *[post_to_rank(rank) for rank in range(world_size)]
     )
 
-    # 错误响应
+    # error response
     errors = [res for res in results if res.status == "failed"]
     if errors:
         error_msg = errors[0].status_msg
@@ -211,10 +218,9 @@ async def execute_generation(
             status_msg=error_msg,
             failed_at=datetime.now().isoformat(),
         )
-        logging.error(f"任务 {task_id} 失败: {error_msg}")
-        return
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=error_msg)
 
-    # 正确响应
+    # correct response
     local_video_path = results[0].local_video_path
     remote_video_path: str = str(Path(remote_storage_path_prefix) / f"{uuid.uuid4().hex[:8]}.mp4")
     upload_start_time = time.perf_counter()
@@ -233,11 +239,13 @@ async def execute_generation(
         finished_at=datetime.now().isoformat(),
     )
     logging.info(
-        f"任务 [{task_id}] 完成，推理耗时: [{generation_time}] 秒，视频上传耗时：[{upload_time}] 秒"
+        f"task [{task_id}] finished, "
+        f"inference time: [{generation_time}] s, "
+        f"video upload time: [{upload_time}] s"
     )
 
-    # 切换为空闲
-    await task_manager.change_status()
+    # release inference resource
+    await task_manager.release_resource()
 
 
 def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_size: int) -> FastAPI:
@@ -297,22 +305,31 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
         async def generate(req: RequestData, api_key: bool = Depends(verify_bearer_token)):
             """生成视频"""
 
-            # 验证参数
+            # check params
             if req.service_type not in ("t2v", "i2v"):
-                raise HTTPException(status_code=400, detail="service_type 必须为 't2v' 或 'i2v'")
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Service_type only support t2v or i2v.",
+                )
             if req.service_type == "t2v" and req.t2v_size not in valid_t2v_size:
                 raise HTTPException(
-                    status_code=400,
-                    detail=f"invalid t2v resolution, now support {valid_t2v_size}",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid t2v resolution, now support {valid_t2v_size}",
                 )
             if req.service_type == "i2v" and not req.image_url:
-                raise HTTPException(status_code=400, detail="i2v 必须提供 image_url")
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Param image_url is necessary if task is i2v.",
+                )
 
-            # 检查是否可以接受新任务
-            if not await task_manager.can_accept_task():
-                raise HTTPException(status_code=503, detail="推理资源不足，请稍后再试。")
+            # try to acquire resource
+            if not await task_manager.try_acquire_resource():
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Inference resource is not enought, please try again later.",
+                )
 
-            # 创建任务
+            # create task (save metadata)
             timestamp = time.strftime("%Y%m%d-%H%M%S")
             task_id = f"{req.service_type}_{timestamp}_{uuid.uuid4().hex[:8]}"
             await task_manager.create_task(
@@ -322,12 +339,9 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
                 req.t2v_size,
                 req.image_url,
             )
-            logging.info(f"创建任务: {task_id}, 类型: {req.service_type}")
+            logging.info(f"create [{req.service_type}] task, task_id: {task_id}")
 
-            # 切换为繁忙
-            await task_manager.change_status()
-
-            # 异步执行
+            # run generation (async)
             asyncio.create_task(
                 execute_generation(
                     task_id,
@@ -341,7 +355,8 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
                 )
             )
 
-            return ResponseData(task_id=task_id, status="pending", status_msg="任务处理中")
+            # return task_id
+            return ResponseData(task_id=task_id, status="pending", status_msg="pending task")
 
         @app.get("/query/{task_id}", response_model=ResponseData)
         async def query(task_id: str, api_key: bool = Depends(verify_bearer_token)):
