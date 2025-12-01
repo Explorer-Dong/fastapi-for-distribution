@@ -1,6 +1,4 @@
----
-title: Wan2.2 T2V & I2V 推理服务
----
+# Wan2.2 T2V & I2V 推理服务
 
 [TOC]
 
