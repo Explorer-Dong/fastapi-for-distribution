@@ -10,19 +10,26 @@ import os
 import time
 import uuid
 import warnings
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-import requests
+import httpx
 import torch
 import torch.distributed as dist
 from easydict import EasyDict
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, status
 
-from config import remote_storage_path_prefix, valid_t2v_size, verify_bearer_token
+import wan
+from config import OBJECT_STORAGE_PREFIX, valid_t2v_size, verify_bearer_token
 from inference import VideoGenerator
-from schema import InternalRequestData, InternalResponseData, MetaData, RequestData, ResponseData
+from schema import (
+    InternalRequestData,
+    InternalResponseData,
+    MetaData,
+    RequestData,
+    ResponseData,
+    TaskStatus,
+)
 from utils import save_video_file
 from utils.object_uploader.uploader import Uploader
 from wan.configs import WAN_CONFIGS
@@ -75,7 +82,7 @@ class TaskManager:
             t2v_size=t2v_size,
             image_url=image_url,
             task_id=task_id,
-            status="pending",
+            status=TaskStatus.CREATED,
             created_at=datetime.now().isoformat(),
         )
 
@@ -124,7 +131,7 @@ class TaskManager:
             self.free = True
 
 
-def execute_generation_internal(
+def execute_generation(
     generator: VideoGenerator,
     args: argparse.Namespace,
     task_id: str,
@@ -133,7 +140,7 @@ def execute_generation_internal(
     t2v_size: str | None,
     image_url: str | None,
 ):
-    """worker 进程异步生成逻辑"""
+    """video generation"""
     save_root = str(Path(args.save_dir) / Path(task_id))
     try:
         # 生成视频
@@ -155,21 +162,20 @@ def execute_generation_internal(
         torch.cuda.empty_cache()
 
         return InternalResponseData(
-            status="success",
+            status=TaskStatus.SUCCESS,
             rank=generator.rank,
             local_video_path=local_video_path,
         )
     except Exception as e:
         error_msg = str(e)
-        logging.error(f"[RANK {generator.rank}] 生成失败: {error_msg}", exc_info=True)
         return InternalResponseData(
-            status="failed",
+            status=TaskStatus.FAILED,
             status_msg=error_msg,
             rank=generator.rank,
         )
 
 
-async def execute_generation(
+async def control_generation(
     task_id: str,
     service_type: str,
     prompt: str,
@@ -179,16 +185,38 @@ async def execute_generation(
     args: argparse.Namespace,
     task_manager: TaskManager,
 ) -> None:
-    """master 进程异步生成逻辑"""
+    """control generation task
 
-    # 开始生成
+    Args:
+        task_id (str): unique task id
+        service_type (str): service type (t2v or i2v)
+        prompt (str): text prompt
+        t2v_size (str | None): t2v resolution (necessary when t2v)
+        image_url (str | None): image url (necessary when i2v)
+        world_size (int): process/GPU number
+        args (argparse.Namespace): args object
+        task_manager (TaskManager): task manager object
+
+    Raises:
+        RuntimeError: internal error
+    """
+
     gen_start_time = time.perf_counter()
-    save_root = os.path.join(args.save_dir, task_id)
-    os.makedirs(save_root, exist_ok=True)
+    task_save_dir = Path(args.save_dir) / task_id
+    os.makedirs(task_save_dir, exist_ok=True)
 
     async def post_to_rank(rank: int) -> InternalResponseData:
-        """向所有进程发送请求"""
+        """post to all worker process
+
+        Args:
+            rank (int): process number
+
+        Returns:
+            InternalResponseData: internal response data
+        """
+
         internal_url = f"http://127.0.0.1:{args.api_port + rank}/internal_generate"
+
         payload = InternalRequestData(
             task_id=task_id,
             service_type=service_type,
@@ -196,88 +224,129 @@ async def execute_generation(
             t2v_size=t2v_size,
             image_url=image_url,
         )
-        # 使用 asyncio.to_thread 避免阻塞
-        return await asyncio.to_thread(
-            lambda: InternalResponseData(
-                **requests.post(internal_url, json=payload.model_dump(), timeout=600).json()
+
+        async with httpx.AsyncClient(timeout=600) as client:
+            resp = await client.post(internal_url, json=payload.model_dump())
+            return InternalResponseData(**resp.json())
+
+    try:
+        # ==============================
+        # start generating
+        # ==============================
+
+        gen_tasks: list[asyncio.Task] = []
+        for rank in range(world_size):
+            gen_tasks.append(asyncio.create_task(post_to_rank(rank)))
+
+        gen_results: list[InternalResponseData] = []
+        for gen_task in gen_tasks:
+            gen_results.append(await gen_task)
+
+        # ==============================
+        # process response
+        # ==============================
+
+        error_results: list[InternalResponseData] = []
+        for gen_result in gen_results:
+            if gen_result.status == TaskStatus.FAILED:
+                error_results.append(gen_result)
+
+        # error response
+        if error_results:
+            error_msg = ""
+            for error_result in error_results:
+                error_msg += f"Rank[{error_result.rank}] error: {error_result.status_msg}"
+            await task_manager.update_metadata(
+                task_id=task_id,
+                status=TaskStatus.FAILED,
+                status_msg=error_msg,
+                failed_at=datetime.now().isoformat(),
             )
-        )
+            raise RuntimeError(error_msg)
 
-    results: list[InternalResponseData] = await asyncio.gather(
-        *[post_to_rank(rank) for rank in range(world_size)]
-    )
-
-    # error response
-    errors = [res for res in results if res.status == "failed"]
-    if errors:
-        error_msg = errors[0].status_msg
+        # correct response
+        local_video_path: str = gen_results[0].local_video_path
+        remote_video_path: str = str(Path(OBJECT_STORAGE_PREFIX) / f"{uuid.uuid4().hex[:8]}.mp4")
+        upload_start_time = time.perf_counter()
+        video_url = uploader.upload_file(local_video_path, remote_video_path)
+        generation_time = round(time.perf_counter() - gen_start_time, 2)
+        upload_time = round(time.perf_counter() - upload_start_time, 2)
         await task_manager.update_metadata(
-            task_id,
-            "failed",
-            status_msg=error_msg,
-            failed_at=datetime.now().isoformat(),
+            task_id=task_id,
+            status=TaskStatus.SUCCESS,
+            video_url=video_url,
+            generation_time=generation_time,
+            upload_time=upload_time,
+            finished_at=datetime.now().isoformat(),
         )
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=error_msg)
+        logging.info(
+            f"Task [{task_id}] finished, "
+            f"inference time: [{generation_time}] s, "
+            f"video upload time: [{upload_time}] s"
+        )
 
-    # correct response
-    local_video_path = results[0].local_video_path
-    remote_video_path: str = str(Path(remote_storage_path_prefix) / f"{uuid.uuid4().hex[:8]}.mp4")
-    upload_start_time = time.perf_counter()
-    video_url = uploader.upload_file(local_video_path, remote_video_path)
-    end_time = time.perf_counter()
+    finally:
+        # ==============================
+        # release inference resource
+        # ==============================
 
-    generation_time = round(end_time - gen_start_time, 2)
-    upload_time = round(end_time - upload_start_time, 2)
-
-    await task_manager.update_metadata(
-        task_id,
-        "success",
-        video_url=video_url,
-        generation_time=generation_time,
-        upload_time=upload_time,
-        finished_at=datetime.now().isoformat(),
-    )
-    logging.info(
-        f"task [{task_id}] finished, "
-        f"inference time: [{generation_time}] s, "
-        f"video upload time: [{upload_time}] s"
-    )
-
-    # release inference resource
-    await task_manager.release_resource()
+        await task_manager.release_resource()
 
 
-def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_size: int) -> FastAPI:
-    """创建应用，实现具体的路由逻辑"""
+def create_app(
+    t2v_pipe: wan.WanT2V, i2v_pipe: wan.WanI2V, args: argparse.Namespace, rank: int, world_size: int
+) -> FastAPI:
+    """create FastAPI applicaiton
 
-    # 实例化对象
+    Args:
+        t2v_pipe (wan.WanT2V): Wan2.2 T2V A14B model
+        i2v_pipe (wan.WanI2V): Wan2.2 I2V A14B model
+        args (argparse.Namespace): all args
+        rank (int): process number
+        world_size (int): process count
+
+    Returns:
+        FastAPI: FastAPI object
+    """
+
+    # ==============================
+    # init all objects
+    # ==============================
+
     app = FastAPI()
     generator = VideoGenerator(t2v_pipe, i2v_pipe, args, rank)
     task_manager = TaskManager(args.save_dir)
-    thread_pool = ThreadPoolExecutor(max_workers=args.max_workers)
 
-    # 内部进程服务路由（避免所有耗时和不必要的任务）
+    # ==============================
+    # all process (compute)
+    # ==============================
+
     @app.post("/internal_generate", response_model=InternalResponseData)
-    async def internal_generate(req: Request):
-        """内部生成接口（在独立线程中执行）"""
-        data = await req.json()
+    async def internal_generate(req: InternalRequestData) -> InternalResponseData:
+        """internal generate routing
 
-        task_id = data.get("task_id")
-        service_type = data.get("service_type", "t2v")
-        prompt = data.get("prompt")
-        t2v_size = data.get("t2v_size")
-        image_url = data.get("image_url")
+        Args:
+            req (InternalRequestData): internal request data
 
-        if rank == 0:
-            await task_manager.update_metadata(
-                task_id, "running", started_at=datetime.now().isoformat()
-            )
+        Returns:
+            InternalResponseData: internal response data
+        """
 
-        # 在线程池中执行（避免阻塞事件循环）
-        loop = asyncio.get_event_loop()
-        result: InternalResponseData = await loop.run_in_executor(
-            thread_pool,
-            execute_generation_internal,
+        # parse request field
+        task_id = req.task_id
+        service_type = req.service_type
+        prompt = req.prompt
+        t2v_size = req.t2v_size
+        image_url = req.image_url
+
+        # save running metadata status
+        await task_manager.update_metadata(
+            task_id=task_id, status=TaskStatus.RUNNING, started_at=datetime.now().isoformat()
+        )
+
+        # start generating
+        result: InternalResponseData = await asyncio.to_thread(
+            execute_generation,
             generator,
             args,
             task_id,
@@ -287,50 +356,74 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
             image_url,
         )
 
-        if result.status == "failed" and rank == 0:
-            await task_manager.update_metadata(
-                task_id,
-                "failed",
-                error_message=result.status_msg,
-                failed_at=datetime.now().isoformat(),
-            )
-
+        # return processing result
         return result
 
-    # 主进程控制路由（控制所有计算和 I/O 任务）
+    # ==============================
+    # master process (routing)
+    # ==============================
+
     if rank == 0:
 
-        @app.post("/generate", response_model=ResponseData)
-        async def generate(req: RequestData, api_key: bool = Depends(verify_bearer_token)):
-            """生成视频"""
+        @app.post("/generate", response_model=ResponseData, status_code=status.HTTP_202_ACCEPTED)
+        async def generate(
+            req: RequestData, api_key: bool = Depends(verify_bearer_token)
+        ) -> ResponseData:
+            """generate routing
 
+            Args:
+                req (RequestData): request data
+                api_key (bool, optional): auth. Defaults to Depends(verify_bearer_token).
+
+            Raises:
+                HTTPException: 400 (invalid param)
+                HTTPException: 503 (busy server)
+
+            Returns:
+                ResponseData: response data
+            """
+
+            # ==============================
             # check params
+            # ==============================
+
+            # service type
             if req.service_type not in ("t2v", "i2v"):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Service_type only support t2v or i2v.",
                 )
+
+            # T2V need resolution param
             if req.service_type == "t2v" and req.t2v_size not in valid_t2v_size:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Invalid t2v resolution, now support {valid_t2v_size}",
                 )
+
+            # I2V need image url param
             if req.service_type == "i2v" and not req.image_url:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Param image_url is necessary if task is i2v.",
                 )
 
-            # try to acquire resource
+            # ==============================
+            # acquire resource
+            # ==============================
+
             if not await task_manager.try_acquire_resource():
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="Inference resource is not enought, please try again later.",
                 )
 
+            # ==============================
+            # start generating (async)
+            # ==============================
+
             # create task (save metadata)
-            timestamp = time.strftime("%Y%m%d-%H%M%S")
-            task_id = f"{req.service_type}_{timestamp}_{uuid.uuid4().hex[:8]}"
+            task_id = f"{req.service_type}_{time.strftime('%Y%m%d-%H%M%S')}_{uuid.uuid4().hex[:8]}"
             await task_manager.create_task(
                 task_id,
                 req.service_type,
@@ -338,11 +431,11 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
                 req.t2v_size,
                 req.image_url,
             )
-            logging.info(f"create [{req.service_type}] task, task_id: {task_id}")
+            logging.info(f"Create [{req.service_type}] task, task_id: {task_id}.")
 
-            # run generation (async)
+            # commit async task to event loop
             asyncio.create_task(
-                execute_generation(
+                control_generation(
                     task_id,
                     req.service_type,
                     req.prompt,
@@ -354,30 +447,43 @@ def create_app(t2v_pipe, i2v_pipe, args: argparse.Namespace, rank: int, world_si
                 )
             )
 
-            # return task_id
-            return ResponseData(task_id=task_id, status="pending", status_msg="pending task")
+            # ==============================
+            # return task id immediately
+            # ==============================
 
-        @app.get("/query/{task_id}", response_model=ResponseData)
+            task_info: MetaData | None = await task_manager.get_metadata(task_id)
+
+            return ResponseData(
+                task_id=task_id,
+                status=TaskStatus.CREATED,
+                created_at=task_info.created_at,
+                status_msg="Your task has been created.",
+            )
+
+        @app.get("/query/{task_id}", response_model=ResponseData, status_code=status.HTTP_200_OK)
         async def query(task_id: str, api_key: bool = Depends(verify_bearer_token)):
             """查询任务"""
             task_info: MetaData | None = await task_manager.get_metadata(task_id)
 
             if not task_info:
-                raise HTTPException(status_code=404, detail=f"任务不存在: {task_id}")
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Task [{task_id}] does not exist, please validate your input",
+                )
 
             # 用 MetaData 完整初始化 ResponseData
             response = ResponseData.model_validate(task_info.model_dump())
 
-            if task_info.status == "pending":
+            if task_info.status == TaskStatus.CREATED:
                 response.status_code = 202  # Accepted - 请求已接受但尚未处理
                 response.status_msg = "等待处理中..."
-            elif task_info.status == "running":
+            elif task_info.status == TaskStatus.RUNNING:
                 response.status_code = 202  # Accepted - 正在处理中
                 response.status_msg = "正在生成中..."
-            elif task_info.status == "failed":
+            elif task_info.status == TaskStatus.FAILED:
                 response.status_code = 500  # Internal Server Error - 处理失败
                 response.status_msg = task_info.status_msg
-            elif task_info.status == "success":
+            elif task_info.status == TaskStatus.SUCCESS:
                 response.status_code = 200  # OK - 成功完成
                 response.status_msg = "生成成功"
                 response.video_url = task_info.video_url

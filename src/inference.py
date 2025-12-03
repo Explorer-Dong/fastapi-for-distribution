@@ -79,7 +79,9 @@ class VideoGenerator:
         return video
 
 
-def build_pipelines(args: argparse.Namespace, rank: int, local_rank: int) -> tuple:
+def build_pipelines(
+    args: argparse.Namespace, rank: int, local_rank: int
+) -> tuple[wan.WanI2V, wan.WanI2V]:
     """构建 Pipeline"""
     torch.cuda.set_device(local_rank)
 

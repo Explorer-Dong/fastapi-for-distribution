@@ -11,7 +11,7 @@ from fastapi import Header, HTTPException
 
 load_dotenv()
 
-# API Key
+# api key
 API_KEY = os.getenv("API_KEY")
 if not API_KEY:
     raise RuntimeError("Missing environment variable: API_KEY")
@@ -26,7 +26,9 @@ valid_t2v_size = [
     "1280*704",
 ]
 
-remote_storage_path_prefix = 'videos'
+# object storage prefix
+OBJECT_STORAGE_PREFIX = os.getenv("OBJECT_STORAGE_PREFIX", "videos")
+
 
 def parse_args() -> argparse.Namespace:
     """parse args

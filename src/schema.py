@@ -2,7 +2,20 @@
 Schemas (Data Model)
 """
 
+from enum import Enum
+
 from pydantic import BaseModel
+
+from config import valid_t2v_size
+
+
+class TaskStatus(str, Enum):
+    """task status"""
+
+    CREATED = "created"
+    RUNNING = "running"
+    SUCCESS = "success"
+    FAILED = "failed"
 
 
 class RequestData(BaseModel):
@@ -10,15 +23,15 @@ class RequestData(BaseModel):
 
     service_type: str  # 服务类型：t2v / i2v
     prompt: str  # 文本提示词
-    t2v_size: str | None = None  # 文生视频的分辨率
+    t2v_size: str | None = valid_t2v_size[0]  # 文生视频的分辨率
     image_url: str | None = None  # 图片 URL
 
 
 class ResponseData(BaseModel):
-    """响应体"""
+    """response data"""
 
     task_id: str | None = None  # 任务 ID
-    status: str | None = None  # 任务状态：pending / running / success / failed
+    status: TaskStatus | None = None  # task status
     status_code: int | None = None  # 任务响应码：
     status_msg: str | None = None  # 任务执行后的详细描述
     generation_time: float | None = None  # 推理时间
