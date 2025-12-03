@@ -1,9 +1,11 @@
 {
-    "[python]": {                                        // 仅对 python 文件生效
-        "editor.defaultFormatter": "charliermarsh.ruff", // 默认使用 Ruff 格式化
-        "editor.formatOnSave": true,                     // 保存时自动格式化
+    "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff",
+        "editor.formatOnSave": true,
         "editor.codeActionsOnSave": {
-            "source.organizeImports.ruff": "explicit",   // 保存时自动排序 import 语句
+            "source.organizeImports.ruff": "explicit",
         }
     },
+    "outline.showModules": false,
+    "outline.showClasses": false,
 }

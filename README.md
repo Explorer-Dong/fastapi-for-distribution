@@ -151,22 +151,11 @@ curl -X GET "http://127.0.0.1:8000/health" | jq
 
 模型侧：
 
-- [ ] 考虑优化推理（对齐：林）
-
-  ```python
-  if pipe.dit is not None:
-    pipe.dit = torch.compile(
-        pipe.dit,
-        mode="max-autotune",  # 最激进优化
-        fullgraph=False,
-        dynamic=True,  # 支持动态shape
-    )
-    print(f"✓ DiT compiled")
-  ```
+- [ ] 尝试不同的分布式后端
 
 代码侧：
 
+- [ ] 
 - [ ] 规范状态码，见 [Apifox](https://app.apifox.com/project/7458151) 文档
-- [ ] 修复卡间通信缓慢的问题
 - [ ] 支持查看图片下载耗时
 - [ ] 支持配置图生视频的输出规格
