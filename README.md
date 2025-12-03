@@ -15,7 +15,7 @@
 
 ```bash
 # 克隆仓库
-git clone git@e.coding.net:kiwi-remote/build-own-llm/text-or-image-to-video-model.git
+git clone --recurse-submodules git@e.coding.net:kiwi-remote/build-own-llm/text-or-image-to-video-model.git
 
 # 进入目录
 cd text-or-image-to-video-model
@@ -147,10 +147,6 @@ curl -X GET "http://127.0.0.1:8000/health" | jq
 |     8     |   20+20+5   |   20+20+5   |
 
 ## TODO
-
-模型侧：
-
-- [ ] 尝试不同的分布式后端
 
 代码侧：
 
