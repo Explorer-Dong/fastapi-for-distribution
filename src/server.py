@@ -17,7 +17,6 @@ from pathlib import Path
 import requests
 import torch
 import torch.distributed as dist
-from dotenv import load_dotenv
 from easydict import EasyDict
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 
@@ -25,11 +24,11 @@ from config import remote_storage_path_prefix, valid_t2v_size, verify_bearer_tok
 from inference import VideoGenerator
 from schema import InternalRequestData, InternalResponseData, MetaData, RequestData, ResponseData
 from utils import save_video_file
-from utils.uploader import upload_file
+from utils.object_uploader.uploader import Uploader
 from wan.configs import WAN_CONFIGS
 
-load_dotenv()
 warnings.filterwarnings("ignore")
+uploader = Uploader()
 
 
 class TaskManager:
@@ -224,7 +223,7 @@ async def execute_generation(
     local_video_path = results[0].local_video_path
     remote_video_path: str = str(Path(remote_storage_path_prefix) / f"{uuid.uuid4().hex[:8]}.mp4")
     upload_start_time = time.perf_counter()
-    video_url = upload_file(local_video_path, remote_video_path)
+    video_url = uploader.upload_file(local_video_path, remote_video_path)
     end_time = time.perf_counter()
 
     generation_time = round(end_time - gen_start_time, 2)

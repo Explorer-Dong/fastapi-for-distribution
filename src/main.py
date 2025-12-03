@@ -3,6 +3,7 @@ import logging
 import torch
 import torch.distributed as dist
 import uvicorn
+from dotenv import load_dotenv
 
 from config import API_KEY, config_logging_format, parse_args
 from inference import build_pipelines
@@ -47,4 +48,5 @@ def main():
 
 
 if __name__ == "__main__":
+    load_dotenv()
     main()
