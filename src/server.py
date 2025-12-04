@@ -20,7 +20,7 @@ from easydict import EasyDict
 from fastapi import Depends, FastAPI, HTTPException, status
 
 import wan
-from config import OBJECT_STORAGE_PREFIX, valid_t2v_size, verify_bearer_token
+from config import OBJECT_STORAGE_PREFIX, valid_t2v_size
 from inference import VideoGenerator
 from schema import (
     InternalRequestData,
@@ -30,7 +30,7 @@ from schema import (
     ResponseData,
     TaskStatus,
 )
-from utils import save_video_file
+from utils import save_video_file, verify_bearer_token
 from utils.object_uploader.uploader import Uploader
 from wan.configs import WAN_CONFIGS
 
@@ -170,7 +170,7 @@ def execute_generation(
         error_msg = str(e)
         return InternalResponseData(
             status=TaskStatus.FAILED,
-            status_msg=error_msg,
+            error_msg=error_msg,
             rank=generator.rank,
         )
 
@@ -255,11 +255,11 @@ async def control_generation(
         if error_results:
             error_msg = ""
             for error_result in error_results:
-                error_msg += f"Rank[{error_result.rank}] error: {error_result.status_msg}"
+                error_msg += f"Rank[{error_result.rank}] error: {error_result.error_msg}"
             await task_manager.update_metadata(
                 task_id=task_id,
                 status=TaskStatus.FAILED,
-                status_msg=error_msg,
+                error_msg=error_msg,
                 failed_at=datetime.now().isoformat(),
             )
             raise RuntimeError(error_msg)
@@ -451,43 +451,39 @@ def create_app(
             # return task id immediately
             # ==============================
 
-            task_info: MetaData | None = await task_manager.get_metadata(task_id)
+            metadata: MetaData | None = await task_manager.get_metadata(task_id)
 
             return ResponseData(
                 task_id=task_id,
                 status=TaskStatus.CREATED,
-                created_at=task_info.created_at,
-                status_msg="Your task has been created.",
+                created_at=metadata.created_at,
             )
 
         @app.get("/query/{task_id}", response_model=ResponseData, status_code=status.HTTP_200_OK)
-        async def query(task_id: str, api_key: bool = Depends(verify_bearer_token)):
-            """查询任务"""
-            task_info: MetaData | None = await task_manager.get_metadata(task_id)
+        async def query(task_id: str, api_key: bool = Depends(verify_bearer_token)) -> ResponseData:
+            """query task progress
 
-            if not task_info:
+            Args:
+                task_id (str): task id
+                api_key (bool, optional): auth. Defaults to Depends(verify_bearer_token).
+
+            Raises:
+                HTTPException: 404 (invalid task id)
+
+            Returns:
+                ResponseData: response data
+            """
+
+            metadata: MetaData | None = await task_manager.get_metadata(task_id)
+
+            if not metadata:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Task [{task_id}] does not exist, please validate your input",
+                    detail=f"Task [{task_id}] does not exist, please validate task_id",
                 )
 
-            # 用 MetaData 完整初始化 ResponseData
-            response = ResponseData.model_validate(task_info.model_dump())
-
-            if task_info.status == TaskStatus.CREATED:
-                response.status_code = 202  # Accepted - 请求已接受但尚未处理
-                response.status_msg = "等待处理中..."
-            elif task_info.status == TaskStatus.RUNNING:
-                response.status_code = 202  # Accepted - 正在处理中
-                response.status_msg = "正在生成中..."
-            elif task_info.status == TaskStatus.FAILED:
-                response.status_code = 500  # Internal Server Error - 处理失败
-                response.status_msg = task_info.status_msg
-            elif task_info.status == TaskStatus.SUCCESS:
-                response.status_code = 200  # OK - 成功完成
-                response.status_msg = "生成成功"
-                response.video_url = task_info.video_url
-                response.generation_time = task_info.generation_time
+            # init ResponseData with MetaData
+            response = ResponseData.model_validate(metadata.model_dump())
 
             return response
 

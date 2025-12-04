@@ -19,7 +19,7 @@ class TaskStatus(str, Enum):
 
 
 class RequestData(BaseModel):
-    """请求体"""
+    """request data"""
 
     service_type: str  # 服务类型：t2v / i2v
     prompt: str  # 文本提示词
@@ -30,21 +30,20 @@ class RequestData(BaseModel):
 class ResponseData(BaseModel):
     """response data"""
 
-    task_id: str | None = None  # 任务 ID
-    status: TaskStatus | None = None  # task status
-    status_code: int | None = None  # 任务响应码：
-    status_msg: str | None = None  # 任务执行后的详细描述
-    generation_time: float | None = None  # 推理时间
-    upload_time: float | None = None  # 视频上传时间
-    video_url: str | None = None  # 视频存储 URL
-    created_at: str | None = None  # 任务创建时刻
-    started_at: str | None = None  # 任务开始时间
-    failed_at: str | None = None  # 任务失败时间
-    finished_at: str | None = None  # 任务完成时间
+    task_id: str | None = None
+    status: TaskStatus | None = None
+    error_msg: str | None = None
+    generation_time: float | None = None
+    upload_time: float | None = None
+    video_url: str | None = None
+    created_at: str | None = None
+    started_at: str | None = None
+    failed_at: str | None = None
+    finished_at: str | None = None
 
 
 class MetaData(RequestData, ResponseData):
-    """全体字段，用于本地持久化"""
+    """all fields, for local persistence"""
 
 
 class InternalRequestData(RequestData):
