@@ -7,3 +7,5 @@ diffusers
 easydict
 fastapi
 uvicorn
+python-dotenv
+boto3

@@ -40,9 +40,5 @@ packages = ["wan"]
 [tool.setuptools.package-data]
 "wan" = ["**/*.py"]
 
-[tool.ruff]
-line-length = 100  # 代码最大行宽
-select = ["F", "E", "W", "UP"]  # 选择的规则
-
 [tool.uv.extra-build-dependencies]
 flash-attn = ["torch"]

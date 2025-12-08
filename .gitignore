@@ -3,6 +3,7 @@ __pycache__/
 build/
 wan.egg-info/
 .venv/
+.mypy_cache/
 
 # file
 .env
