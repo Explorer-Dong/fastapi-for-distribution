@@ -108,21 +108,21 @@ def build_pipelines(
     }
 
     logging.info("Init T2V Pipeline...")
-    # t2v_pipe = wan.WanT2V(
-    #     config=WAN_CONFIGS["t2v-A14B"],
-    #     checkpoint_dir=args.t2v_ckpt_dir,
-    #     lora_dir=args.t2v_lora_dir,
-    #     **common_kwargs,
-    # )
-    t2v_pipe = None
+    t2v_pipe = wan.WanT2V(
+        config=WAN_CONFIGS["t2v-A14B"],
+        checkpoint_dir=args.t2v_ckpt_dir,
+        lora_dir=args.t2v_lora_dir,
+        **common_kwargs,
+    )
+    # t2v_pipe = None
 
     logging.info("Init I2V Pipeline...")
-    # i2v_pipe = wan.WanI2V(
-    #     config=WAN_CONFIGS["i2v-A14B"],
-    #     checkpoint_dir=args.i2v_ckpt_dir,
-    #     lora_dir=args.i2v_lora_dir,
-    #     **common_kwargs,
-    # )
-    i2v_pipe = None
+    i2v_pipe = wan.WanI2V(
+        config=WAN_CONFIGS["i2v-A14B"],
+        checkpoint_dir=args.i2v_ckpt_dir,
+        lora_dir=args.i2v_lora_dir,
+        **common_kwargs,
+    )
+    # i2v_pipe = None
 
     return t2v_pipe, i2v_pipe

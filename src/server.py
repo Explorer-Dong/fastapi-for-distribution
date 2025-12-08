@@ -12,6 +12,7 @@ import uuid
 import warnings
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 import torch
@@ -39,30 +40,25 @@ uploader = Uploader()
 
 
 class TaskManager:
-    """任务管理"""
+    """task manager"""
 
     def __init__(self, save_dir: str):
         self.save_dir = Path(save_dir)
         self.save_dir.mkdir(parents=True, exist_ok=True)
-        self._lock = asyncio.Lock()  # 异步锁
-        self.free: bool = True  # 是否空闲
-
-    def _get_metadata_filepath(self, task_id: str) -> Path:
-        """返回 metadata 文件路径"""
-        return self.save_dir / task_id / "meta.json"
+        self.file_lock = asyncio.Lock()
+        self.resource_lock = asyncio.Lock()
+        self.free: bool = True  # whether inference is available
 
     @staticmethod
-    def _read_metadata(path: Path) -> MetaData:
-        """读取 metadata 文件信息"""
+    def blocking_read_json(path: Path) -> dict[str, Any]:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        return MetaData(**data)
+        return data
 
     @staticmethod
-    def _write_metadata(path: Path, data: MetaData) -> None:
-        """写入 metadata 文件"""
+    def blocking_write_json(path: Path, json_data: dict[str, Any]) -> None:
         with open(path, "w", encoding="utf-8") as f:
-            json.dump(data.model_dump(), f, ensure_ascii=False, indent=2)
+            json.dump(json_data, f, ensure_ascii=False, indent=2)
 
     async def create_task(
         self,
@@ -72,10 +68,13 @@ class TaskManager:
         t2v_size: str | None,
         image_url: str | None = None,
     ) -> None:
-        """创建任务"""
+        """create new task"""
+
+        # create persistent folder
         task_dir = self.save_dir / task_id
         task_dir.mkdir(parents=True, exist_ok=True)
 
+        # create persistent metadata
         metadata = MetaData(
             service_type=service_type,
             prompt=prompt,
@@ -85,49 +84,43 @@ class TaskManager:
             status=TaskStatus.CREATED,
             created_at=datetime.now().isoformat(),
         )
+        await self.write_metadata(task_id=task_id, data=metadata)
 
-        async with self._lock:
-            await asyncio.to_thread(
-                self._write_metadata,
-                self._get_metadata_filepath(task_id),
-                metadata,
-            )
+    async def read_metadata(self, task_id: str) -> MetaData | None:
+        """read metadata file (coroutine safe & async)"""
+        async with self.file_lock:
+            path = Path(self.save_dir) / task_id / "meta.json"
+            if not path.exists():
+                return None
+            data = await asyncio.to_thread(self.blocking_read_json, path)
+            return MetaData(**data)
 
-    async def update_metadata(self, task_id: str, status: str, **kwargs) -> None:
-        """更新状态"""
-        metadata_filepath = self._get_metadata_filepath(task_id)
-        if not metadata_filepath.exists():
-            return
-
-        async with self._lock:
-            metadata = await asyncio.to_thread(self._read_metadata, metadata_filepath)
-            kwargs["status"] = status
-            updated_metadata = metadata.model_copy(update=kwargs)
-            await asyncio.to_thread(self._write_metadata, metadata_filepath, updated_metadata)
-
-    async def get_metadata(self, task_id: str) -> MetaData | None:
-        """获取状态"""
-        metadata_filepath = self._get_metadata_filepath(task_id)
-        if not metadata_filepath.exists():
-            return None
-
-        return await asyncio.to_thread(self._read_metadata, metadata_filepath)
+    async def write_metadata(self, task_id: str, data: MetaData) -> None:
+        """write metadata file (coroutine safe & async)"""
+        async with self.file_lock:
+            path = Path(self.save_dir) / task_id / "meta.json"
+            if not path.exists():
+                # first write (create)
+                await asyncio.to_thread(self.blocking_write_json, path, data.model_dump())
+            else:
+                # update data (merge)
+                origin_data: MetaData = MetaData(
+                    **await asyncio.to_thread(self.blocking_read_json, path)
+                )
+                merged_data = origin_data.model_copy(update=data.model_dump())
+                await asyncio.to_thread(self.blocking_write_json, path, merged_data.model_dump())
 
     async def try_acquire_resource(self) -> bool:
-        """try to acquire inference resource
-
-        Returns:
-            bool: whether acquired resource
-        """
-        async with self._lock:
+        """try to acquire inference resource"""
+        async with self.resource_lock:
             if self.free:
                 self.free = False
                 return True
-            return self.free
+            return True
 
     async def release_resource(self) -> None:
         """release inference resource"""
-        async with self._lock:
+        async with self.resource_lock:
             self.free = True
 
 
@@ -140,24 +133,24 @@ def execute_generation(
     t2v_size: str | None,
     image_url: str | None,
 ):
-    """video generation"""
+    """video generation (blocking due to depend on GPU)"""
     save_root = str(Path(args.save_dir) / Path(task_id))
     try:
-        # 生成视频
+        # gen api
         video = generator.generate(service_type, prompt, t2v_size, save_root, image_url)
 
-        # 显卡同步
+        # sync GPU to support FSDP
         torch.cuda.synchronize()
         if dist.is_initialized():
             dist.barrier()
 
-        # 保存结果（本地持久化到统一的数据卷）
+        # persist generated video
         local_video_path = None
         if generator.rank == 0:
             cfg: EasyDict = WAN_CONFIGS[f"{service_type}-A14B"]
             local_video_path: str = save_video_file(video, save_root, cfg.sample_fps)
 
-        # 清空缓存
+        # clear cache
         del video
         torch.cuda.empty_cache()
 
@@ -230,10 +223,7 @@ async def control_generation(
             return InternalResponseData(**resp.json())
 
     try:
-        # ==============================
         # start generating
-        # ==============================
-
         gen_tasks: list[asyncio.Task] = []
         for rank in range(world_size):
             gen_tasks.append(asyncio.create_task(post_to_rank(rank)))
@@ -242,10 +232,7 @@ async def control_generation(
         for gen_task in gen_tasks:
             gen_results.append(await gen_task)
 
-        # ==============================
         # process response
-        # ==============================
-
         error_results: list[InternalResponseData] = []
         for gen_result in gen_results:
             if gen_result.status == TaskStatus.FAILED:
@@ -256,12 +243,13 @@ async def control_generation(
             error_msg = ""
             for error_result in error_results:
                 error_msg += f"Rank[{error_result.rank}] error: {error_result.error_msg}"
-            await task_manager.update_metadata(
+            error_metadata = MetaData(
                 task_id=task_id,
                 status=TaskStatus.FAILED,
                 error_msg=error_msg,
                 failed_at=datetime.now().isoformat(),
             )
+            await task_manager.write_metadata(task_id=task_id, data=error_metadata)
             raise RuntimeError(error_msg)
 
         # correct response
@@ -271,7 +259,8 @@ async def control_generation(
         video_url = uploader.upload_file(local_video_path, remote_video_path)
         generation_time = round(time.perf_counter() - gen_start_time, 2)
         upload_time = round(time.perf_counter() - upload_start_time, 2)
-        await task_manager.update_metadata(
+
+        correct_metadata = MetaData(
             task_id=task_id,
             status=TaskStatus.SUCCESS,
             video_url=video_url,
@@ -279,6 +268,8 @@ async def control_generation(
             upload_time=upload_time,
             finished_at=datetime.now().isoformat(),
         )
+
+        await task_manager.write_metadata(task_id=task_id, data=correct_metadata)
         logging.info(
             f"Task [{task_id}] finished, "
             f"inference time: [{generation_time}] s, "
@@ -286,10 +277,7 @@ async def control_generation(
         )
 
     finally:
-        # ==============================
         # release inference resource
-        # ==============================
-
         await task_manager.release_resource()
 
 
@@ -309,18 +297,12 @@ def create_app(
         FastAPI: FastAPI object
     """
 
-    # ==============================
     # init all objects
-    # ==============================
-
     app = FastAPI()
     generator = VideoGenerator(t2v_pipe, i2v_pipe, args, rank)
     task_manager = TaskManager(args.save_dir)
 
-    # ==============================
     # all process (compute)
-    # ==============================
-
     @app.post("/internal_generate", response_model=InternalResponseData)
     async def internal_generate(req: InternalRequestData) -> InternalResponseData:
         """internal generate routing
@@ -340,9 +322,15 @@ def create_app(
         image_url = req.image_url
 
         # save running metadata status
-        await task_manager.update_metadata(
-            task_id=task_id, status=TaskStatus.RUNNING, started_at=datetime.now().isoformat()
-        )
+        if rank == 0:
+            await task_manager.write_metadata(
+                task_id=task_id,
+                data=MetaData(
+                    task_id=task_id,
+                    status=TaskStatus.RUNNING,
+                    started_at=datetime.now().isoformat(),
+                ),
+            )
 
         # start generating
         result: InternalResponseData = await asyncio.to_thread(
@@ -359,10 +347,7 @@ def create_app(
         # return processing result
         return result
 
-    # ==============================
     # master process (routing)
-    # ==============================
-
     if rank == 0:
 
         @app.post("/generate", response_model=ResponseData, status_code=status.HTTP_202_ACCEPTED)
@@ -451,7 +436,7 @@ def create_app(
             # return task id immediately
             # ==============================
 
-            metadata: MetaData | None = await task_manager.get_metadata(task_id)
+            metadata: MetaData | None = await task_manager.read_metadata(task_id)
 
             return ResponseData(
                 task_id=task_id,
@@ -474,7 +459,7 @@ def create_app(
                 ResponseData: response data
             """
 
-            metadata: MetaData | None = await task_manager.get_metadata(task_id)
+            metadata: MetaData | None = await task_manager.read_metadata(task_id)
 
             if not metadata:
                 raise HTTPException(

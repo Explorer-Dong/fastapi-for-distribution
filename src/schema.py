@@ -10,7 +10,7 @@ from config import valid_t2v_size
 
 
 class TaskStatus(str, Enum):
-    """task status"""
+    """task status enumeration"""
 
     CREATED = "created"
     RUNNING = "running"
@@ -19,16 +19,16 @@ class TaskStatus(str, Enum):
 
 
 class RequestData(BaseModel):
-    """request data"""
+    """request data model"""
 
-    service_type: str  # 服务类型：t2v / i2v
-    prompt: str  # 文本提示词
-    t2v_size: str | None = valid_t2v_size[0]  # 文生视频的分辨率
-    image_url: str | None = None  # 图片 URL
+    service_type: str | None = None  # t2v or i2v
+    prompt: str | None = None
+    t2v_size: str | None = valid_t2v_size[0]  # resolution of t2v
+    image_url: str | None = None
 
 
 class ResponseData(BaseModel):
-    """response data"""
+    """response data model"""
 
     task_id: str | None = None
     status: TaskStatus | None = None
@@ -47,13 +47,13 @@ class MetaData(RequestData, ResponseData):
 
 
 class InternalRequestData(RequestData):
-    """内部请求体"""
+    """internal request data model"""
 
-    task_id: str | None = None  # 任务 ID
+    task_id: str | None = None
 
 
 class InternalResponseData(ResponseData):
-    """内部响应体"""
+    """internal response data model"""
 
-    rank: int | None = None  # 进程编号
-    local_video_path: str | None = None  # 本地视频持久化路径
+    rank: int | None = None
+    local_video_path: str | None = None
