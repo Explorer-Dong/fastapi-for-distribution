@@ -69,7 +69,7 @@ OMP_NUM_THREADS=1 torchrun \
   --t5_fsdp \
   --dit_fsdp \
   --use_sp \
-  --save_dir /codespace/generate_results \
+  --save_dir ./generate_results \
   --api_host 127.0.0.1 \
   --api_port 8000
 ```
@@ -151,13 +151,13 @@ curl -X GET "http://127.0.0.1:8000/health" | jq
 模型侧：
 
 - 研究模型推理缓慢的原因：
-  - [x] 看看原始代码是否会这么慢：两卡约 1 分钟，单卡约 2 分钟
+  - [x] [原始代码](https://github.com/ModelTC/Wan2.2-Lightning) 运行速度（不包括上传）：单卡约 2 分钟、两卡约 1 分钟、四卡约 30 秒、八卡约 20 秒
   - 学会使用 nsys 监控性能瓶颈
 - 尝试使用别的模型或框架
 
 代码侧：
 
 - 异步上传（推理结束后、开始上传前释放推理资源）
+- 规范异常处理
 - 规范状态码，见 [Apifox](https://app.apifox.com/project/7458151) 文档
-- 支持查看图片下载耗时
 - 支持配置图生视频的输出规格

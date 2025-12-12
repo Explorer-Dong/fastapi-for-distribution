@@ -95,7 +95,7 @@ def verify_bearer_token(authorization: str = Header(None)) -> bool:
 
 
 def get_dist_env() -> tuple[int, int, int]:
-    """获取分布式环境"""
+    """get distribution environment variable"""
     return (
         int(os.getenv("RANK", 0)),
         int(os.getenv("WORLD_SIZE", 1)),
@@ -103,20 +103,23 @@ def get_dist_env() -> tuple[int, int, int]:
     )
 
 
-def download_image(url: str, save_path: str) -> Image.Image:
-    """下载图片"""
+def download_image(url: str, save_dir: Path) -> Path:
+    """download image (blocking)"""
     try:
         response = requests.get(url, timeout=30)
         response.raise_for_status()
         img = Image.open(io.BytesIO(response.content)).convert("RGB")
-        img.save(save_path)
-        return img
+        image_path = save_dir / "input_image.png"
+        img.save(image_path)
+        return image_path
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"图片下载失败: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f"Download image failed: {str(e)}"
+        )
 
 
 def save_video_file(video: torch.Tensor, save_dir: str, fps: int) -> str:
-    """保存视频"""
+    """save video locally"""
     save_path = Path(save_dir)
     save_path.mkdir(parents=True, exist_ok=True)
     video_path = save_path / "video.mp4"

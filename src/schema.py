@@ -3,6 +3,7 @@ Schemas (Data Model)
 """
 
 from enum import Enum
+from pathlib import Path
 
 from pydantic import BaseModel
 
@@ -45,11 +46,15 @@ class ResponseData(BaseModel):
 class MetaData(RequestData, ResponseData):
     """all fields, for local persistence"""
 
+    download_time: float | None = None
+
 
 class InternalRequestData(RequestData):
     """internal request data model"""
 
     task_id: str | None = None
+    image_path: str | None = None
+    task_save_dir: str | None = None
 
 
 class InternalResponseData(ResponseData):

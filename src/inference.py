@@ -4,13 +4,12 @@ Inference Logic
 
 import argparse
 import logging
-from pathlib import Path
 
 import torch
 from easydict import EasyDict
+from PIL import Image
 
 import wan
-from utils import download_image
 from wan.configs import MAX_AREA_CONFIGS, SIZE_CONFIGS, WAN_CONFIGS
 
 
@@ -30,8 +29,7 @@ class VideoGenerator:
         service_type: str,
         prompt: str,
         t2v_size: str | None,
-        save_root: str,
-        image_url: str | None = None,
+        image_path: str | None,
     ) -> torch.Tensor:
         """generate interface"""
 
@@ -40,7 +38,7 @@ class VideoGenerator:
         if service_type == "t2v":
             return self._generate_t2v(prompt, t2v_size)
         elif service_type == "i2v":
-            return self._generate_i2v(prompt, image_url, save_root)
+            return self._generate_i2v(prompt, image_path)
         else:
             raise ValueError(f"Unsupported service type: [{service_type}].")
 
@@ -62,12 +60,12 @@ class VideoGenerator:
         )
         return video
 
-    def _generate_i2v(self, prompt: str, image_url: str, save_root: str) -> torch.Tensor:
+    def _generate_i2v(self, prompt: str, image_path: str) -> torch.Tensor:
         """Image to Video"""
 
         cfg: EasyDict = WAN_CONFIGS["i2v-A14B"]
-        img = download_image(image_url, str(Path(save_root) / "input_image.jpg"))
-        logging.info(f"I2V is running, prompt is: [{prompt}], image_url is: [{image_url}].")
+        img: Image.Image = Image.open(image_path)
+        logging.info(f"I2V is running, prompt is: [{prompt}].")
 
         video = self.i2v_pipe.generate(
             prompt,

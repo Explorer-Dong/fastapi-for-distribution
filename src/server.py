@@ -31,7 +31,7 @@ from schema import (
     ResponseData,
     TaskStatus,
 )
-from utils import save_video_file, verify_bearer_token
+from utils import download_image, save_video_file, verify_bearer_token
 from utils.object_uploader.uploader import Uploader
 from wan.configs import WAN_CONFIGS
 
@@ -116,7 +116,7 @@ class TaskManager:
             if self.free:
                 self.free = False
                 return True
-            return True
+            return False
 
     async def release_resource(self) -> None:
         """release inference resource"""
@@ -126,18 +126,17 @@ class TaskManager:
 
 def execute_generation(
     generator: VideoGenerator,
-    args: argparse.Namespace,
-    task_id: str,
     service_type: str,
     prompt: str,
     t2v_size: str | None,
-    image_url: str | None,
+    image_path: str | None,
+    task_save_dir: str,
 ):
     """video generation (blocking due to depend on GPU)"""
-    save_root = str(Path(args.save_dir) / Path(task_id))
+
     try:
-        # gen api
-        video = generator.generate(service_type, prompt, t2v_size, save_root, image_url)
+        # generate
+        video = generator.generate(service_type, prompt, t2v_size, image_path)
 
         # sync GPU to support FSDP
         torch.cuda.synchronize()
@@ -148,7 +147,10 @@ def execute_generation(
         local_video_path = None
         if generator.rank == 0:
             cfg: EasyDict = WAN_CONFIGS[f"{service_type}-A14B"]
-            local_video_path: str = save_video_file(video, save_root, cfg.sample_fps)
+            save_start_time = time.perf_counter()
+            local_video_path: str = save_video_file(video, task_save_dir, cfg.sample_fps)
+            save_time = time.perf_counter() - save_start_time
+            logging.info(f"Saving video locally cost: [{round(save_time, 2)}]s")
 
         # clear cache
         del video
@@ -194,9 +196,18 @@ async def control_generation(
         RuntimeError: internal error
     """
 
-    gen_start_time = time.perf_counter()
-    task_save_dir = Path(args.save_dir) / task_id
+    task_start_moment: float = time.perf_counter()
+
+    task_save_dir: Path = Path(args.save_dir) / task_id
     os.makedirs(task_save_dir, exist_ok=True)
+
+    # download image
+    image_path = None
+    download_time = None
+    if image_url:
+        doanload_start_moment = time.perf_counter()
+        image_path: Path = download_image(url=image_url, save_dir=task_save_dir)
+        download_time = round(time.perf_counter() - doanload_start_moment, 2)
 
     async def post_to_rank(rank: int) -> InternalResponseData:
         """post to all worker process
@@ -215,7 +226,8 @@ async def control_generation(
             service_type=service_type,
             prompt=prompt,
             t2v_size=t2v_size,
-            image_url=image_url,
+            image_path=None if not image_path else str(image_path),
+            task_save_dir=str(task_save_dir),
         )
 
         async with httpx.AsyncClient(timeout=600) as client:
@@ -224,21 +236,20 @@ async def control_generation(
 
     try:
         # start generating
+        gen_start_moment = time.perf_counter()
         gen_tasks: list[asyncio.Task] = []
         for rank in range(world_size):
             gen_tasks.append(asyncio.create_task(post_to_rank(rank)))
-
         gen_results: list[InternalResponseData] = []
         for gen_task in gen_tasks:
             gen_results.append(await gen_task)
+        gen_time = round(time.perf_counter() - gen_start_moment, 2)
 
-        # process response
+        # error response
         error_results: list[InternalResponseData] = []
         for gen_result in gen_results:
             if gen_result.status == TaskStatus.FAILED:
                 error_results.append(gen_result)
-
-        # error response
         if error_results:
             error_msg = ""
             for error_result in error_results:
@@ -252,19 +263,23 @@ async def control_generation(
             await task_manager.write_metadata(task_id=task_id, data=error_metadata)
             raise RuntimeError(error_msg)
 
-        # correct response
+        # upload generated video
         local_video_path: str = gen_results[0].local_video_path
         remote_video_path: str = str(Path(OBJECT_STORAGE_PREFIX) / f"{uuid.uuid4().hex[:8]}.mp4")
-        upload_start_time = time.perf_counter()
+
+        upload_start_moment = time.perf_counter()
         video_url = uploader.upload_file(local_video_path, remote_video_path)
-        generation_time = round(time.perf_counter() - gen_start_time, 2)
-        upload_time = round(time.perf_counter() - upload_start_time, 2)
+        upload_time = round(time.perf_counter() - upload_start_moment, 2)
+
+        total_time = round(time.perf_counter() - task_start_moment, 2)
 
         correct_metadata = MetaData(
             task_id=task_id,
             status=TaskStatus.SUCCESS,
             video_url=video_url,
-            generation_time=generation_time,
+            total_time=total_time,
+            download_time=download_time,
+            generation_time=gen_time,
             upload_time=upload_time,
             finished_at=datetime.now().isoformat(),
         )
@@ -272,8 +287,10 @@ async def control_generation(
         await task_manager.write_metadata(task_id=task_id, data=correct_metadata)
         logging.info(
             f"Task [{task_id}] finished, "
-            f"inference time: [{generation_time}] s, "
-            f"video upload time: [{upload_time}] s"
+            f"total time (include saving locally): [{total_time}] s, "
+            f"download time: [{download_time}] s, "
+            f"generation time: [{gen_time}] s, "
+            f"upload time: [{upload_time}] s."
         )
 
     finally:
@@ -319,7 +336,8 @@ def create_app(
         service_type = req.service_type
         prompt = req.prompt
         t2v_size = req.t2v_size
-        image_url = req.image_url
+        image_path = req.image_path
+        task_save_dir = req.task_save_dir
 
         # save running metadata status
         if rank == 0:
@@ -334,14 +352,7 @@ def create_app(
 
         # start generating
         result: InternalResponseData = await asyncio.to_thread(
-            execute_generation,
-            generator,
-            args,
-            task_id,
-            service_type,
-            prompt,
-            t2v_size,
-            image_url,
+            execute_generation, generator, service_type, prompt, t2v_size, image_path, task_save_dir
         )
 
         # return processing result

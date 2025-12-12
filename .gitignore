@@ -4,6 +4,7 @@ build/
 wan.egg-info/
 .venv/
 .mypy_cache/
+generate_results/
 
 # file
 .env
