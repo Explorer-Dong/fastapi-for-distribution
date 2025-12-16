@@ -1,4 +1,6 @@
-# Wan2.2 T2V & I2V 推理服务
+# Wan2.2-Lightning 推理服务
+
+> 混合 FastAPI 和 torchrun
 
 [TOC]
 
