@@ -1,6 +1,6 @@
 # Wan2.2-Lightning 推理服务
 
-> 混合 FastAPI 和 torchrun
+> 分离 FastAPI 和 torchrun，参考 AMD 的实现方案：[A Simple Design for Serving Video Generation Models with Distributed Inference](https://rocm.blogs.amd.com/artificial-intelligence/serving-videogen-v1/README.html)
 
 [TOC]
 
