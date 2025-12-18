@@ -43,7 +43,7 @@ TODO
 开发（宗旨：HTTP 接口与 GPU 推理分离）：
 
 - [x] 分离 FastAPI 与 torchrun：使用 Redis 作为轻量级消息队列。
-- [ ] logging 逻辑。
+- [x] logging 逻辑。
 - [ ] 设置最大服务量：使用信号量锁住 generate 接口。
 - [ ] 快速 503：基于信号量值快速响应。
 - [ ] 数据模型：规范 HTTP 请求与响应数据模型。
