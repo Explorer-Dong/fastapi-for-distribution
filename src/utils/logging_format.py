@@ -9,7 +9,7 @@ def config_logging_format(rank: int) -> None:
     """
 
     logging.basicConfig(
-        level=logging.INFO if rank == 0 else logging.ERROR,
+        level=logging.INFO,
         format=f"Rank[{rank}] %(asctime)s %(levelname)s: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )

@@ -1,3 +1,0 @@
-[submodule "src/utils/object_uploader"]
-	path = src/utils/object_uploader
-	url = https://e.coding.net/kiwi-remote/build-own-llm/object_uploader.git

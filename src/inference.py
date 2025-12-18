@@ -1,126 +1,78 @@
-"""
-Inference Logic
-"""
-
-import argparse
 import logging
+import os
+import time
 
 import torch
-from easydict import EasyDict
-from PIL import Image
+import torch.distributed as dist
+from redis import Redis
 
-import wan
-from wan.configs import MAX_AREA_CONFIGS, SIZE_CONFIGS, WAN_CONFIGS
+from redis_vars import SEM_KEY, TASK_KEY
+from utils.logging_format import config_logging_format
+
+rds_gpu = Redis(host="127.0.0.1", port=6379, db=0, decode_responses=False)
 
 
-class VideoGenerator:
-    """视频生成器"""
-
-    def __init__(
-        self, t2v_pipe: wan.WanT2V, i2v_pipe: wan.WanI2V, args: argparse.Namespace, rank: int
-    ):
-        self.t2v_pipe = t2v_pipe
-        self.i2v_pipe = i2v_pipe
-        self.args = args
-        self.rank = rank
-
-    def generate(
-        self,
-        service_type: str,
-        prompt: str,
-        t2v_size: str | None,
-        image_path: str | None,
-    ) -> torch.Tensor:
-        """generate interface"""
-
-        torch.manual_seed(self.args.base_seed)
-
-        if service_type == "t2v":
-            return self._generate_t2v(prompt, t2v_size)
-        elif service_type == "i2v":
-            return self._generate_i2v(prompt, image_path)
-        else:
-            raise ValueError(f"Unsupported service type: [{service_type}].")
-
-    def _generate_t2v(self, prompt: str, t2v_size: str) -> torch.Tensor:
-        """Text to Video"""
-
-        cfg: EasyDict = WAN_CONFIGS["t2v-A14B"]
-        logging.info(f"T2V is running, prompt is: [{prompt}].")
-
-        video = self.t2v_pipe.generate(
-            prompt,
-            size=SIZE_CONFIGS[t2v_size],
-            frame_num=cfg.frame_num,
-            shift=cfg.sample_shift,
-            sample_solver="euler",
-            sampling_steps=self.args.sample_steps,
-            guide_scale=cfg.sample_guide_scale,
-            seed=self.args.base_seed,
+def init() -> tuple[int, int, int]:
+    # init dist env
+    rank = int(os.getenv("RANK", 0))
+    local_rank = int(os.getenv("LOCAL_RANK", 0))
+    world_size = int(os.getenv("WORLD_SIZE", 1))
+    torch.cuda.set_device(local_rank)
+    if world_size > 1:
+        dist.init_process_group(
+            backend="nccl", init_method="env://", rank=rank, world_size=world_size
         )
-        return video
 
-    def _generate_i2v(self, prompt: str, image_path: str) -> torch.Tensor:
-        """Image to Video"""
+    # init logging format
+    config_logging_format(rank=rank)
 
-        cfg: EasyDict = WAN_CONFIGS["i2v-A14B"]
-        img: Image.Image = Image.open(image_path)
-        logging.info(f"I2V is running, prompt is: [{prompt}].")
-
-        video = self.i2v_pipe.generate(
-            prompt,
-            img,
-            max_area=MAX_AREA_CONFIGS["1280*720"],
-            frame_num=cfg.frame_num,
-            shift=cfg.sample_shift,
-            sample_solver="euler",
-            sampling_steps=self.args.sample_steps,
-            guide_scale=cfg.sample_guide_scale,
-            seed=self.args.base_seed,
-        )
-        return video
+    return rank, local_rank, world_size
 
 
-def build_pipelines(
-    args: argparse.Namespace, rank: int, local_rank: int
-) -> tuple[wan.WanI2V, wan.WanI2V]:
-    """build wan2.2 generate pipelinen
+def build_pipeline(service_type: str = "t2v"):
+    # TODO
+    return "pipe"
 
-    Args:
-        args (argparse.Namespace): all args
-        rank (int): process number
-        local_rank (int): process number on local machine [0,7]
 
-    Returns:
-        tuple[wan.WanI2V, wan.WanI2V]: pipeline
-    """
+def inference(pipe):
+    # TODO
+    try:
+        while True:
+            # get task info
+            if rank == 0:
+                task = rds_gpu.blpop(TASK_KEY, timeout=2)
+            else:
+                task = None
 
-    common_kwargs = {
-        "device_id": local_rank,
-        "rank": rank,
-        "t5_fsdp": args.t5_fsdp,
-        "dit_fsdp": args.dit_fsdp,
-        "use_sp": args.use_sp,
-        "t5_cpu": args.t5_cpu,
-        "convert_model_dtype": args.convert_model_dtype,
-    }
+            obj = [task]
+            if dist.is_initialized():
+                dist.broadcast_object_list(obj, src=0)
+            task = obj[0]
 
-    logging.info("Init T2V Pipeline...")
-    t2v_pipe = wan.WanT2V(
-        config=WAN_CONFIGS["t2v-A14B"],
-        checkpoint_dir=args.t2v_ckpt_dir,
-        lora_dir=args.t2v_lora_dir,
-        **common_kwargs,
-    )
-    # t2v_pipe = None
+            if task is None:
+                logging.info("no task")
+                time.sleep(10)
+                continue
 
-    logging.info("Init I2V Pipeline...")
-    i2v_pipe = wan.WanI2V(
-        config=WAN_CONFIGS["i2v-A14B"],
-        checkpoint_dir=args.i2v_ckpt_dir,
-        lora_dir=args.i2v_lora_dir,
-        **common_kwargs,
-    )
-    # i2v_pipe = None
+            logging.info(f"rank: [{rank}], task: [{task}]")
 
-    return t2v_pipe, i2v_pipe
+            # generate
+            time.sleep(10)
+            rds_gpu.incrby(SEM_KEY, 1)
+
+            # save and upload video (rank 0)
+
+    except KeyboardInterrupt:
+        logging.info("Stopping...")
+
+    finally:
+        torch.cuda.synchronize()
+        if dist.is_initialized():
+            dist.barrier()
+            dist.destroy_process_group()
+
+
+if __name__ == "__main__":
+    rank, local_rank, world_size = init()
+    pipe = build_pipeline("t2v")
+    inference(pipe=pipe)
