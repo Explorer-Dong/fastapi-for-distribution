@@ -7,12 +7,30 @@ import torch.distributed as dist
 from redis import Redis
 
 from redis_vars import SEM_KEY, TASK_KEY
-from utils.logging_format import config_logging_format
+from utils.schema import Task
 
 rds_gpu = Redis(host="127.0.0.1", port=6379, db=0, decode_responses=False)
 
 
-def init() -> tuple[int, int, int]:
+def _fetch_task() -> Task | None:
+    try:
+        res = rds_gpu.blpop(TASK_KEY, timeout=2)  # FIFO with API's RPUSH
+        if res is None:
+            return None
+        key, raw = res
+    except Exception as e:
+        logging.error(f"Error fetching task from Redis: {e}.")
+        return None
+
+    task: Task = Task.model_validate_json(raw)
+    return task
+
+
+def init():
+    """init torch dist backend
+    Returns: (rank, wan_pipe)
+    """
+
     # init dist env
     rank = int(os.getenv("RANK", 0))
     local_rank = int(os.getenv("LOCAL_RANK", 0))
@@ -20,50 +38,66 @@ def init() -> tuple[int, int, int]:
     torch.cuda.set_device(local_rank)
     if world_size > 1:
         dist.init_process_group(
-            backend="nccl", init_method="env://", rank=rank, world_size=world_size
+            backend="nccl",
+            init_method="env://",
+            rank=rank,
+            world_size=world_size,
+            device_id=torch.device(f"cuda:{local_rank}"),
         )
 
     # init logging format
-    config_logging_format(rank=rank)
+    logging.basicConfig(
+        level=logging.DEBUG,
+        format=f"Rank[{rank}] %(asctime)s %(levelname)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
 
-    return rank, local_rank, world_size
+    # init pipeline TODO
+    pipe = None
+
+    return rank, pipe
 
 
-def build_pipeline(service_type: str = "t2v"):
-    # TODO
-    return "pipe"
-
-
-def inference(pipe):
-    # TODO
+def inference(rank: int, pipe):
     try:
         while True:
-            # get task info
+            # ==============================
+            # fetch task from redis
+            # ==============================
+
             if rank == 0:
-                task = rds_gpu.blpop(TASK_KEY, timeout=2)
+                task: Task | None = _fetch_task()
             else:
                 task = None
 
-            obj = [task]
+            obj_list = [task]
             if dist.is_initialized():
-                dist.broadcast_object_list(obj, src=0)
-            task = obj[0]
+                dist.broadcast_object_list(obj_list, src=0)
+            task = obj_list[0]
 
             if task is None:
                 logging.info("no task")
                 time.sleep(10)
                 continue
 
-            logging.info(f"rank: [{rank}], task: [{task}]")
+            # ==============================
+            # generate TODO
+            # ==============================
 
-            # generate
+            logging.info(f"task_type: {type(task)}, \ntask: {task}")
             time.sleep(10)
-            rds_gpu.incrby(SEM_KEY, 1)
 
-            # save and upload video (rank 0)
+            # release source
+            if rank == 0:
+                rds_gpu.incrby(SEM_KEY, 1)
+
+            # ==============================
+            # save and upload video TODO
+            # ==============================
+
 
     except KeyboardInterrupt:
-        logging.info("Stopping...")
+        logging.debug("Stopping...")
 
     finally:
         torch.cuda.synchronize()
@@ -73,6 +107,5 @@ def inference(pipe):
 
 
 if __name__ == "__main__":
-    rank, local_rank, world_size = init()
-    pipe = build_pipeline("t2v")
-    inference(pipe=pipe)
+    rank, pipe = init()
+    inference(rank, pipe)
