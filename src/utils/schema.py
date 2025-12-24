@@ -17,6 +17,7 @@ class TaskStatus(StrEnum):
 
 class T2VRequest(BaseModel):
     prompt: str
+    seed: int | None = 42
     resolution: str | None = None
 
 

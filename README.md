@@ -8,12 +8,6 @@ TODO
 
 ## 服务启动
 
-### FastAPI
-
-```bash
-fastapi dev src/server.py
-```
-
 ### Redis
 
 ```bash
@@ -24,10 +18,20 @@ apt update && apt install redis-server -y
 redis-server redis.conf
 ```
 
+### FastAPI
+
+```bash
+fastapi dev src/server.py
+```
+
 ### torchrun
 
 ```bash
-OMP_NUM_THREADS=1 torchrun --nproc_per_node 4 src/inference.py
+OMP_NUM_THREADS=1 torchrun \
+  --nproc_per_node 8 src/inference.py \
+  --t5_fsdp \
+  --dit_fsdp \
+  --use_sp
 ```
 
 ## 接口说明
@@ -45,8 +49,8 @@ TODO
 - [x] 分离 FastAPI 与 torchrun：使用 Redis 做进程通信，传递请求与响应参数。
 - [x] 请求量约束：使用 Redis 做进程通信，FastAPI 申请资源，torchrun 释放资源。
 - [x] 确定数据模型：基于 Pydantic 进行。
-- [ ] 完善推理逻辑：完善 torchrun 的推理逻辑（注意添加响应字段）。
-- [ ] 完善持久化逻辑：本地持久化（注意添加响应字段）。
+- [x] 完善推理逻辑：完善 torchrun 的推理逻辑（注意添加响应字段）。
+- [x] 完善持久化逻辑：本地持久化（注意添加响应字段）。
 - [ ] 分离推理与上传逻辑：异步。
 - [ ] 开发 query 接口。
 - [ ] 接口鉴权。
