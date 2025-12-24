@@ -49,7 +49,7 @@ async def generate(req: T2VRequest) -> dict[str, str]:
 
     # async inference
     await rds_server.incrby(SEM_KEY, -1)
-    task_id: str = f"{datetime.now().strftime('%Y%m%d%H%M%S%f')}_{uuid.uuid4().hex[:8]}"
+    task_id: str = f"{datetime.now().strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}"
     task: Task = Task(task_id=task_id, task_type=TaskType.T2V, payload=req)
     await rds_server.rpush(TASK_KEY, task.model_dump_json().encode("utf-8"))
 
